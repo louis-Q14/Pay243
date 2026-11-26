@@ -342,7 +342,13 @@ async function api(path, body) {
   if (!r.ok) throw Object.assign(new Error(j.error?.message || 'Erreur réseau. Réessayez.'), { code: j.error?.code, details: j.error?.details });
   return j;
 }
-const showErr = (id, msg) => { const e = $(id); e.textContent = msg || ''; e.classList.toggle('on', !!msg); };
+// Erreur : message en haut du formulaire et champ fautif encadré, avec un astérisque et le message dessous (/assets/field-errors.js)
+const showErr = (id, msg, field) => {
+  const e = $(id); e.textContent = msg || ''; e.classList.toggle('on', !!msg);
+  const form = e.parentElement?.querySelector('form');
+  if (!msg) { window.clearMarks?.(form); return; }
+  if (field && $(field)) { window.markField?.($(field), msg); $(field).scrollIntoView({ block: 'center', behavior: 'smooth' }); $(field).focus({ preventScroll: true }); }
+};
 async function busy(btn, label, fn) {
   const old = btn.innerHTML; btn.disabled = true; btn.textContent = label;
   try { await fn(); } finally { btn.disabled = false; btn.innerHTML = old; }
@@ -495,18 +501,23 @@ $('#f-account').addEventListener('submit', (e) => {
   if ((d.password || '').length < 8) return showErr('#err3', 'Le mot de passe doit contenir au moins 8 caractères.');
   if (!/^\d{4,6}$/.test(d.pin)) return showErr('#err3', 'Le PIN doit comporter 4 à 6 chiffres.');
   if (d.pin !== $('#pin2').value) return showErr('#err3', 'Les deux PIN ne correspondent pas.');
-  if (!(d.phone || '').trim()) return showErr('#err3', 'Indiquez votre numéro Mobile Money.');
+  if (!/^(?:\+?243|00243|0)?\d{9}$/.test((d.phone || '').replace(/[\s().-]/g, ''))) return showErr('#err3', 'Numéro Mobile Money invalide : 10 chiffres, par exemple 0812345678.', '#phone');
   const security_questions = [0, 1, 2].map((i) => ({ question: $(`#q${i}`)?.value || '', answer: ($(`#a${i}`)?.value || '').trim(), answer_confirm: ($(`#c${i}`)?.value || '').trim() }));
-  if (security_questions.some((x) => !x.question)) return showErr('#err3', 'Choisissez vos 3 questions de sécurité.');
-  if (new Set(security_questions.map((x) => x.question)).size < 3) return showErr('#err3', 'Choisissez 3 questions de sécurité différentes.');
-  if (security_questions.some((x) => x.answer.length < 2)) return showErr('#err3', 'Répondez à chacune des 3 questions de sécurité.');
-  if (security_questions.some((x) => normAns(x.answer) !== normAns(x.answer_confirm))) return showErr('#err3', 'Une réponse de sécurité et sa confirmation ne correspondent pas.');
+  const qi = (fn) => security_questions.findIndex(fn);
+  let k = qi((x) => !x.question);
+  if (k >= 0) return showErr('#err3', 'Choisissez vos 3 questions de sécurité.', `#q${k}`);
+  k = qi((x, i) => security_questions.findIndex((y) => y.question === x.question) !== i);
+  if (k >= 0) return showErr('#err3', 'Choisissez 3 questions de sécurité différentes.', `#q${k}`);
+  k = qi((x) => x.answer.length < 2);
+  if (k >= 0) return showErr('#err3', 'Répondez à chacune des 3 questions de sécurité.', `#a${k}`);
+  k = qi((x) => normAns(x.answer) !== normAns(x.answer_confirm));
+  if (k >= 0) return showErr('#err3', 'Une réponse de sécurité et sa confirmation ne correspondent pas.', `#c${k}`);
   const emergency_contact = { full_name: $('#ec-name').value.trim(), address: $('#ec-address').value.trim(), phone: $('#ec-phone').value.trim(), email: $('#ec-email').value.trim(), relation: $('#ec-relation').value.trim() };
-  if (emergency_contact.full_name.length < 3) return showErr('#err3', 'Contact d’urgence : indiquez son nom complet.');
-  if (emergency_contact.address.length < 5) return showErr('#err3', 'Contact d’urgence : indiquez son adresse.');
-  if (!/^\+?[0-9][0-9 ().-]{6,22}$/.test(emergency_contact.phone)) return showErr('#err3', 'Contact d’urgence : numéro de téléphone invalide.');
-  if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(emergency_contact.email)) return showErr('#err3', 'Contact d’urgence : adresse email invalide.');
-  if (emergency_contact.relation.length < 2) return showErr('#err3', 'Contact d’urgence : précisez votre lien avec cette personne.');
+  if (emergency_contact.full_name.length < 3) return showErr('#err3', 'Contact d’urgence : indiquez son nom complet.', '#ec-name');
+  if (emergency_contact.address.length < 5) return showErr('#err3', 'Contact d’urgence : indiquez son adresse.', '#ec-address');
+  if (!/^(?:\+?243|00243|0)?\d{9}$/.test(emergency_contact.phone.replace(/[\s().-]/g, ''))) return showErr('#err3', 'Contact d’urgence : numéro invalide, 10 chiffres, par exemple 0812345678.', '#ec-phone');
+  if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(emergency_contact.email)) return showErr('#err3', 'Contact d’urgence : adresse email invalide.', '#ec-email');
+  if (emergency_contact.relation.length < 2) return showErr('#err3', 'Contact d’urgence : précisez votre lien avec cette personne.', '#ec-relation');
   if (!$('#consent').checked) return showErr('#err3', "Acceptez les conditions d'utilisation pour continuer.");
   const body = { account_type: state.type, email: state.email, otp_code: d.otp_code, full_name: d.full_name, password: d.password, pin: d.pin, phone: d.phone, security_questions, emergency_contact };
   if (state.type === 'business') {
@@ -527,8 +538,9 @@ $('#f-account').addEventListener('submit', (e) => {
       location.href = '/app'; // l'espace marchand s'active ensuite sur demande (Paramètres › Outils vendeur)
     } catch (x) {
       showErr('#err3', x.message);
+      window.markError?.($('#f-account'), x);
       if (['email_taken'].includes(x.code)) go(2);
-      if (x.code === 'rccm_taken' || /^invalid_(rccm|business_|website)|^(fax|website)_required$/.test(x.code || '')) { go('biz'); showErr('#errb', x.message); }
+      if (x.code === 'rccm_taken' || /^invalid_(rccm|business_|website)|^(fax|website)_required$/.test(x.code || '')) { go('biz'); showErr('#errb', x.message); window.markError?.($('#f-biz'), x); }
     }
   });
 });
@@ -536,5 +548,6 @@ $('#f-account').addEventListener('submit', (e) => {
 document.getElementById('year').textContent = new Date().getFullYear();
 renderScene(state.type);
 </script>
+<script type="module" src="/assets/field-errors.js"></script>
 </body>
 </html>

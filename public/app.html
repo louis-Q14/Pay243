@@ -584,7 +584,12 @@ const DEVICE_ID = (() => {
 })();
 const device = () => (DEVICE_ID ? { device_id: DEVICE_ID, device_label: navigator.userAgent.slice(0, 120) } : {});
 const formData = (f) => Object.fromEntries(new FormData(f));
-async function busy(btn, fn) { btn.disabled = true; try { await fn(); } catch (e) { toast(e.message, true); } finally { btn.disabled = false; } }
+// Erreur d'un formulaire : le champ fautif est encadré, avec un astérisque et le message dessous (/assets/field-errors.js)
+async function busy(btn, fn) {
+  btn.disabled = true; const form = btn?.closest?.('form');
+  window.clearMarks?.(form);
+  try { await fn(); } catch (e) { window.markError?.(form, e); toast(e.message, true); } finally { btn.disabled = false; }
+}
 
 // ---------------- Auth ----------------
 // L'inscription se fait sur /signup (choix du type de compte, puis email).
@@ -1042,14 +1047,27 @@ async function openComplete(missing) {
   $('#complete-logout').onclick = () => { $('#complete').classList.add('hidden'); logout(); };
   $('#f-complete').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => {
     const f = e.target;
+    // Vérifications avant l'envoi : le champ fautif est encadré (busy -> markError)
+    const bad = (code, msg) => Object.assign(new Error(msg), { code });
+    const phoneOk = (v) => /^(?:\+?243|00243|0)?\d{9}$/.test(String(v).replace(/[\s().-]/g, ''));
+    const norm = (s) => String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
     if (profile) {
       const body = { password: f.password.value };
-      if (need('phone')) body.phone = f.phone.value;
+      if (need('phone')) {
+        if (!phoneOk(f.phone.value)) throw bad('invalid_phone', 'Numéro invalide : 10 chiffres, par exemple 0812345678.');
+        body.phone = f.phone.value;
+      }
       if (need('security_questions')) {
         body.security_questions = [0, 1, 2].map((i) => ({ question: f[`q${i}`].value, answer: f[`a${i}`].value, answer_confirm: f[`c${i}`].value }));
-        if (new Set(body.security_questions.map((x) => x.question)).size < 3) throw new Error('Choisissez 3 questions de sécurité différentes.');
+        if (new Set(body.security_questions.map((x) => x.question)).size < 3) throw bad('duplicate_security_question', 'Choisissez 3 questions de sécurité différentes.');
+        const k = body.security_questions.findIndex((x) => norm(x.answer) !== norm(x.answer_confirm));
+        if (k >= 0) throw bad('security_answers_mismatch', `Les deux réponses ne correspondent pas : « ${f[`q${k}`].selectedOptions[0].text} ».`);
       }
-      if (need('emergency_contact')) body.emergency_contact = { full_name: f.ec_name.value, address: f.ec_address.value, phone: f.ec_phone.value, email: f.ec_email.value, relation: f.ec_relation.value };
+      if (need('emergency_contact')) {
+        if (!phoneOk(f.ec_phone.value)) throw bad('invalid_emergency_phone', 'Numéro invalide : 10 chiffres, par exemple 0812345678.');
+        if (!/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i.test(f.ec_email.value.trim())) throw bad('invalid_emergency_email', 'Adresse email invalide, par exemple proche@exemple.com.');
+        body.emergency_contact = { full_name: f.ec_name.value, address: f.ec_address.value, phone: f.ec_phone.value, email: f.ec_email.value, relation: f.ec_relation.value };
+      }
       await api('PUT', '/v1/me/security', body);
     }
     if (need('rccm_document')) {
@@ -1379,5 +1397,6 @@ $('#link-copy').onclick = () => { navigator.clipboard?.writeText($('#link-url').
 if (TOKEN) boot();
 </script>
 <script type="module" src="/assets/pull-refresh.js"></script>
+<script type="module" src="/assets/field-errors.js"></script>
 </body>
 </html>
