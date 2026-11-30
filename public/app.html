@@ -546,7 +546,7 @@ const fmt = (minor, cur) => (cur === 'USD'
   : (minor / 100).toLocaleString('fr-FR', { maximumFractionDigits: 2 }) + ' FC').replace(/ /g, ' ');
 const toMinor = (v) => Math.round(parseFloat(String(v).replace(/[\s  ]/g, '').replace(',', '.')) * 100);
 /** Champ montant : texte décimal pour accepter la virgule (23,19) comme le point (23.19). */
-const AMOUNT_ATTRS = `type="text" inputmode="decimal" pattern="\\s*\\d[\\d\\s]*([.,]\\d{1,2})?\\s*" title="Montant, ex. 23,19" autocomplete="off"`;
+const AMOUNT_ATTRS = `type="text" inputmode="decimal" pattern="\\s*\\d[\\d\\s]*([.,]\\d{1,2})?\\s*" title="Montant, ex. 23,19" autocomplete="off" data-lpignore="true" data-1p-ignore`;
 const OPS = { mpesa: 'M-Pesa', airtel: 'Airtel Money', orange: 'Orange Money' };
 const BRAND_LOGO = {
   mpesa: '/assets/brands/mpesa-wordmark.png', airtel: '/assets/brands/airtel-money.png', orange: '/assets/brands/orange-money.png',
@@ -1017,6 +1017,8 @@ function openModal(html, onSubmit) {
   $('#modal').classList.remove('hidden');
   $('[data-close]').onclick = closeModal;
   const f = $('#modal-body form');
+  // Formulaire d'opération, pas de connexion : aucun pré-remplissage.
+  if (f) f.setAttribute('autocomplete', 'off');
   if (f) f.onsubmit = (e) => { e.preventDefault(); busy(e.submitter, () => onSubmit(formData(f), f)); };
 }
 function closeModal() { $('#modal').classList.add('hidden'); }
@@ -1082,11 +1084,18 @@ async function openComplete(missing) {
     boot();
   }); };
 }
-$('#modal').onclick = (e) => { if (e.target.id === 'modal') closeModal(); };
+// Fermeture par clic sur le fond : seulement si le clic a COMMENCÉ sur le fond.
+// Sinon, sélectionner le texte d'un champ et relâcher la souris hors de la
+// fenêtre la fermait.
+let modalDownOnBg = false;
+$('#modal').onmousedown = (e) => { modalDownOnBg = e.target.id === 'modal'; };
+$('#modal').onclick = (e) => { if (e.target.id === 'modal' && modalDownOnBg) closeModal(); modalDownOnBg = false; };
 
 const curSelect = `<label>Devise</label><select name="currency"><option value="USD">USD — Dollar</option><option value="CDF">CDF — Franc congolais</option></select>`;
 const amountInput = `<label>Montant</label><input name="amount" ${AMOUNT_ATTRS} required>`;
-const pinInput = `<label>PIN de transaction</label><input name="pin" type="password" inputmode="numeric" required>`;
+// one-time-code : le navigateur ne prend pas la fenêtre pour un formulaire de
+// connexion, il n'y met donc ni l'email ni le mot de passe enregistrés.
+const pinInput = `<label>PIN de transaction</label><input name="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="one-time-code" data-lpignore="true" data-1p-ignore required>`;
 const opPicker = (sel) => `<label>Opérateur</label><div class="op">${Object.entries(OPS).map(([k, v]) => `<label title="${v}"><input type="radio" name="operator" value="${k}" ${k === sel ? 'checked' : ''}><span><img class="op-logo ${k}" src="${BRAND_LOGO[k]}" alt="${v}"></span></label>`).join('')}</div>`;
 
 async function pollTxn(id) {
