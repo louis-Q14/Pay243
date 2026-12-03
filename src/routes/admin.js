@@ -5,10 +5,12 @@ import { hashSecret } from '../auth.js';
 import { config } from '../config.js';
 import { q, tx } from '../db.js';
 import { auditLedger, serializeTxn } from '../ledger.js';
+import { rateLimit } from '../middleware.js';
 import { issueOtp } from '../otp.js';
 import { appUrl, notifyUser } from '../services/notify.js';
 import { listPlatformSettings, updatePlatformSettings } from '../services/platformSettings.js';
 import { ROLES, actorLabel, can, hasPermission, requireStaff } from '../staff.js';
+import * as badges from '../badges.js';
 import { HttpError, formatMoney, newId, normalizeEmail, normalizePhone, now, parseJson } from '../util.js';
 import { normalizeHandle } from './settings.js';
 import { staffStartTicket } from '../services/support.js';
@@ -25,13 +27,23 @@ export async function logAction(req, action, target, details) {
     actorLabel(req.admin), req.admin.id || null, action, target || null, details ? JSON.stringify(details) : null, req.ip || null, now());
 }
 
-// Toutes les routes du back-office exigent une clé ADMIN_KEYS.
+// Connexion : le badge QR code scanné est échangé contre une session ; le navigateur ne garde pas le badge.
+const badgeLimiter = rateLimit({ name: 'admin_badge_login', max: config.rateLimits.auth });
+backofficeRouter.post('/admin/auth/badge', badgeLimiter, async (req, res) => {
+  const card = await badges.checkBadge(req.body?.badge);
+  const session = badges.signSession(card);
+  await q.run('INSERT INTO admin_audit (actor, staff_id, action, target, details, ip, created_at) VALUES (?,?,?,?,?,?,?)',
+    `${card.full_name} (badge ${card.id})`, null, 'badge.login', card.id, JSON.stringify({ role: card.role }), req.ip || null, now());
+  res.json({ token: session.token, expires_at: session.expires_at, admin: { name: card.full_name, role: card.role, role_label: ROLES[card.role]?.label } });
+});
+
+// Toutes les autres routes du back-office exigent une session (badge) ou une clé ADMIN_KEYS.
 backofficeRouter.use('/admin', requireStaff);
 
 backofficeRouter.get('/admin/me', (req, res) => {
   res.json({
     id: req.admin.id, name: req.admin.name, email: req.admin.email, role: req.admin.role, role_label: ROLES[req.admin.role].label,
-    permissions: req.admin.permissions, via: req.admin.via, mode: config.mode,
+    permissions: req.admin.permissions, via: req.admin.via, badge_id: req.admin.badge_id || null, mode: config.mode,
   });
 });
 
@@ -624,6 +636,28 @@ backofficeRouter.post('/admin/merchants/:id/revoke-keys', can('merchants.manage'
   const r = await q.run('UPDATE api_keys SET revoked_at=? WHERE merchant_id=? AND revoked_at IS NULL', now(), req.params.id);
   await logAction(req, 'merchant.revoke_keys', req.params.id, { reason, revoked: r.changes });
   res.json({ revoked: r.changes });
+});
+
+// =====================================================================
+//  Badges d'accès (QR code) : le QR code n'est renvoyé qu'à la création, jamais enregistré
+// =====================================================================
+const badgeRow = (b) => ({ id: b.id, full_name: b.full_name, role: b.role, role_label: ROLES[b.role]?.label || b.role, issued_at: b.issued_at, expires_at: b.expires_at, issued_by: b.issued_by, revoked_at: b.revoked_at || null, status: badges.badgeStatus(b) });
+
+backofficeRouter.get('/admin/badges', can('badges.manage'), async (_req, res) => {
+  res.json({ data: (await badges.listBadges()).map(badgeRow), roles: Object.entries(ROLES).map(([id, r]) => ({ id, label: r.label, description: r.description })) });
+});
+
+backofficeRouter.post('/admin/badges', can('badges.manage'), async (req, res) => {
+  const { full_name, role, days } = req.body || {};
+  const { badge, text, qr_svg } = await badges.issueBadge({ full_name, role, days: days ?? 365, issued_by: actorLabel(req.admin), roles: ROLES });
+  await logAction(req, 'badge.create', badge.id, { full_name: badge.full_name, role: badge.role, expires_at: badge.expires_at });
+  res.status(201).json({ badge: badgeRow(badge), text, qr_svg, notice: 'Ce QR code n’est enregistré nulle part : imprimez-le ou téléchargez-le maintenant.' });
+});
+
+backofficeRouter.post('/admin/badges/:id/revoke', can('badges.manage'), async (req, res) => {
+  const badge = await badges.revokeBadge(req.params.id, actorLabel(req.admin));
+  await logAction(req, 'badge.revoke', badge.id, { full_name: badge.full_name, role: badge.role, reason: req.body?.reason || null });
+  res.json({ badge: badgeRow(badge) });
 });
 
 // =====================================================================

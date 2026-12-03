@@ -605,4 +605,21 @@ CREATE TABLE business_documents (
 CREATE INDEX idx_business_documents_user ON business_documents (user_id, created_at);
 `,
   },
+  {
+    version: 18,
+    name: 'back-office : badges d\'accès QR code (fiche publique seulement, jamais la clé)',
+    // Le QR code (signé) n'est jamais enregistré : la fiche sert à lister et révoquer les badges.
+    sql: `
+CREATE TABLE admin_badges (
+  id TEXT PRIMARY KEY,
+  full_name TEXT NOT NULL,
+  role TEXT NOT NULL,
+  issued_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  issued_by TEXT,
+  revoked_at TEXT,
+  revoked_by TEXT
+);
+`,
+  },
 ];

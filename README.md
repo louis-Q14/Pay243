@@ -222,7 +222,7 @@ L'image est décrite par le [Dockerfile](Dockerfile) : Node 22, dépendances de 
 
 1. **Base :** dans le projet Easypanel, ajoutez un service **Postgres** et copiez son URL de connexion interne.
 2. **Application :** ajoutez un service **App**, source GitHub `louis-Q14/Pay243`, branche `main`, construction par **Dockerfile**.
-3. **Variables d'environnement :** `PAY243_MODE`, `BASE_URL=https://pay243.com`, `DATABASE_URL`, `JWT_SECRET`, `CALLBACK_SECRET`, `KYC_ENCRYPTION_KEY`, `KYC_STORAGE_DIR=/app/data/kyc`, `ADMIN_KEYS`, `WEBHOOK_BLOCK_PRIVATE=1`. Générez chaque secret avec `openssl rand -hex 32`.
+3. **Variables d'environnement :** `PAY243_MODE`, `BASE_URL=https://pay243.com`, `DATABASE_URL`, `JWT_SECRET`, `CALLBACK_SECRET`, `KYC_ENCRYPTION_KEY`, `KYC_STORAGE_DIR=/app/data/kyc`, `ADMIN_KEYS`, `ADMIN_BADGE_SECRET`, `WEBHOOK_BLOCK_PRIVATE=1`. Générez chaque secret avec `openssl rand -hex 32`.
 4. **Volume :** montez un volume persistant sur `/app/data`. Les pièces d'identité chiffrées y sont stockées.
 5. **Domaines :** ajoutez `pay243.com` et `www.pay243.com` vers le port **3000**, avec HTTPS. Côté DNS, faites pointer un enregistrement `A` de chaque nom vers l'IP du serveur.
 6. **Mise à jour :** à chaque `git push` sur `main`, cliquez sur **Deploy**, ou activez le déploiement automatique. Les migrations s'appliquent au démarrage.
@@ -237,7 +237,18 @@ Le compte est activé quand un membre de l'équipe autorisé (super administrate
 
 ## Back-office (`/admin`)
 
-On se connecte au back-office **uniquement avec une clé back-office** : il n'y a ni compte, ni mot de passe. Les clés sont définies dans la variable `ADMIN_KEYS="nom:clé[:rôle],…"` (24 caractères min. par clé, rôle par défaut `super_admin`). Donnez une clé par personne : son nom apparaît dans le journal d'audit, où chaque action est inscrite. Pour retirer un accès, enlevez sa clé de `ADMIN_KEYS` et redémarrez.
+On se connecte au back-office **en scannant son badge d'accès** : un QR code signé qui contient la clé, le nom complet et la fonction (rôle) du titulaire. Il n'y a ni compte, ni mot de passe. Sur la page `/admin`, « Scanner mon badge » ouvre la caméra ; sans caméra, « Importer l'image du QR code » lit une photo ou une capture d'écran. Le badge est échangé contre une session de 8 h au plus (jamais au-delà de l'expiration du badge) : le navigateur ne garde que cette session.
+
+**Le badge n'est enregistré nulle part.** Le serveur ne garde que sa fiche publique (identifiant, nom, fonction, dates, révocation), jamais la signature : il est impossible de réafficher un QR code perdu. Il faut le révoquer et en créer un nouveau.
+
+- **Créer un badge** : rubrique **Badges d'accès** (super administrateur uniquement) : nom complet, fonction, validité de 3 mois à 2 ans. Le QR code s'affiche une seule fois : imprimez-le ou téléchargez-le (PNG).
+- **Premier badge** (aucun super administrateur encore) : dans la console du service web (Easypanel), `npm run admin:badge -- --name "Prénom Nom"` (options `--role`, `--days`). Le QR code s'affiche dans le terminal : faites-en une capture et importez-la sur `/admin`. En local avec PGlite, arrêtez d'abord le serveur.
+- **Révoquer** : bouton « Révoquer » dans la liste des badges (badge perdu, départ). L'accès est coupé tout de suite, même pour une session déjà ouverte. Un badge expiré est refusé de la même façon.
+- Les badges sont signés avec `ADMIN_BADGE_SECRET` (dérivé de `JWT_SECRET` s'il est absent). Changer ce secret invalide tous les badges émis.
+
+Création, connexion et révocation sont inscrites au journal d'audit, au nom du titulaire du badge.
+
+Les clés `ADMIN_KEYS="nom:clé[:rôle],…"` (24 caractères min., rôle par défaut `super_admin`) restent valables pour les scripts et l'accès de secours, par l'API (`Authorization: Bearer <clé>`). Elles ne servent plus sur la page de connexion.
 
 | Rôle | Accès |
 |---|---|
@@ -245,12 +256,12 @@ On se connecte au back-office **uniquement avec une clé back-office** : il n'y 
 | **Administrateur** | Toutes les opérations (suspension de comptes et de marchands, niveau KYC, KYC, rapprochement, journal), sauf les paramètres de la plateforme. |
 | **Conformité** | Vérification d'identité (consulter, valider, refuser), consultation des comptes, transactions et marchands. |
 | **Finance** | Rapprochement et cantonnement, transactions, marchands, lecture des paramètres. |
-| **Support** | Consultation des comptes et transactions, déblocage du PIN, déconnexion des sessions d'un utilisateur. |
+| **Agent support** | Consultation des comptes et transactions, déblocage du PIN, déconnexion des sessions d'un utilisateur. |
 | **Auditeur** | Lecture seule de toute la plateforme, y compris le journal d'audit. |
 
-Rubriques : tableau de bord, utilisateurs (recherche, fiche, suspension, PIN, sessions, niveau KYC), transactions, marchands (suspension, révocation des clés), vérification d'identité, rapprochement, paramètres (taux de change, frais, plafonds par niveau, ouverture des inscriptions, appliqués à chaud) et journal d'audit.
+Rubriques : tableau de bord, utilisateurs (recherche, fiche, suspension, PIN, sessions, niveau KYC), transactions, marchands (suspension, révocation des clés), vérification d'identité, rapprochement, badges d'accès, paramètres (taux de change, frais, plafonds par niveau, ouverture des inscriptions, appliqués à chaud) et journal d'audit.
 
-**Créer une clé** : `openssl rand -base64 24`, puis ajoutez `nom:clé[:rôle]` à `ADMIN_KEYS` (Easypanel → web → Environment) et redéployez. En production, sans `ADMIN_KEYS`, le back-office est inaccessible (un avertissement s'affiche au démarrage). En sandbox, sans `ADMIN_KEYS`, une clé aléatoire est générée et affichée au démarrage.
+**Créer une clé de secours** : `openssl rand -base64 24`, puis ajoutez `nom:clé[:rôle]` à `ADMIN_KEYS` (Easypanel → web → Environment) et redéployez. En production, sans `ADMIN_KEYS`, il n'y a pas d'accès de secours (un avertissement s'affiche au démarrage) ; le back-office reste accessible par badge. En sandbox, sans `ADMIN_KEYS`, une clé aléatoire est générée et affichée au démarrage.
 
 ## Espace marchand : sur demande, activé par l'équipe
 

@@ -10,7 +10,7 @@ const databaseUrl = env.DATABASE_URL || null;
 const pgliteDir = env.PGLITE_DIR || './data/pglite';
 const DEV_KYC_KEY = crypto.createHash('sha256').update('kongowallet-dev-kyc-key') /* ancien nom conservé : clé des fichiers déjà chiffrés */.digest('hex');
 
-/** ADMIN_KEYS="nom:clé[:rôle],…" — seul moyen d'accès au back-office (24 caractères min. par clé). Rôle par défaut : super_admin. */
+/** ADMIN_KEYS="nom:clé[:rôle],…" — accès de secours et scripts du back-office, par l'API (24 caractères min. par clé ; la page /admin se connecte par badge QR code). Rôle par défaut : super_admin. */
 function parseAdminKeys(raw) {
   if (!raw) return null;
   return raw.split(',').map((s) => s.trim()).filter(Boolean).map((entry) => {
@@ -131,9 +131,11 @@ export const config = {
     tzOffsetMinutes: Number(env.RECON_TZ_OFFSET_MINUTES ?? 60), // journée comptable : heure de Kinshasa (UTC+1)
   },
 
-  // Clés du back-office : seul moyen d'y accéder. En sandbox, sans ADMIN_KEYS, une clé aléatoire est générée et affichée au démarrage.
+  // Clés de secours du back-office (API, scripts) ; l'équipe se connecte avec un badge QR code. En sandbox, sans ADMIN_KEYS, une clé aléatoire est générée et affichée au démarrage.
   admin: {
-    // En production, sans ADMIN_KEYS : aucune clé, le back-office est inaccessible (avertissement au démarrage).
+    // En production, sans ADMIN_KEYS : aucune clé de secours (avertissement au démarrage) ; créez le premier badge avec npm run admin:badge.
+    // Secret de signature des badges QR code. Le changer invalide tous les badges d'un coup.
+    badgeSecret: env.ADMIN_BADGE_SECRET || crypto.createHmac('sha256', env.JWT_SECRET || 'dev-only-secret-change-me').update('pay243-admin-badge').digest('hex'),
     keys: parseAdminKeys(env.ADMIN_KEYS)
       || ((env.PAY243_MODE || env.KONGO_MODE) === 'live' ? [] : [{ name: 'sandbox', key: `adm_${crypto.randomBytes(18).toString('base64url')}`, role: 'super_admin', generated: true }]),
   },

@@ -202,6 +202,34 @@
   .login-card input[aria-invalid="true"] { border-color: var(--err); box-shadow: 0 0 0 2px var(--err-bg); }
   .login-card label.req::after { content: " *"; color: var(--err); }
   .field-err { color: var(--err); font-size: 13px; margin: 6px 0 0; }
+  /* ---------- Connexion par badge (QR code) ---------- */
+  .scan-box { position: relative; z-index: 1; margin-top: 18px; }
+  .scan { position: relative; aspect-ratio: 1; background: #000; border: 1px solid var(--line-2); overflow: hidden; }
+  .scan video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .scan-frame { position: absolute; inset: 16%; border: 2px solid var(--gold); box-shadow: 0 0 0 999px rgba(0, 0, 0, .42); }
+  .scan-hint { margin: 8px 0 0; text-align: center; }
+  .btn.full + .btn.full { margin-top: 10px; }
+  .badge-card { background: #fff; color: #16120a; border-radius: 4px; padding: 22px 22px 18px; text-align: center; max-width: 320px; margin: 8px auto 0; }
+  .badge-card svg { width: 100%; height: auto; display: block; }
+  .badge-card .b-org { font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #7a5d1f; }
+  .badge-card .b-name { font-size: 22px; font-weight: 700; margin: 6px 0 2px; }
+  .badge-card .b-role { font-size: 15px; font-weight: 600; }
+  .badge-card .b-meta { font-size: 11px; color: #5b544a; margin-top: 8px; font-family: ui-monospace, monospace; }
+  .badge-card::after { content: ""; display: block; height: 5px; margin: 14px -22px -18px; background: linear-gradient(90deg, #007fff 0 33.3%, #f7d618 33.3% 66.6%, #ce1021 66.6%); }
+  .badge-form { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1.4fr) minmax(0, 1fr) auto; gap: 12px; align-items: end; }
+  .badge-form label { margin-top: 0; }
+  .badge-form input[aria-invalid="true"] { border-color: var(--err); box-shadow: 0 0 0 2px var(--err-bg); }
+  .badge-form label.req::after { content: " *"; color: var(--err); }
+  .pill.revoked { background: var(--err-bg); color: var(--err); }
+  #badge-sheet .foot { flex-wrap: wrap; }
+  @media (max-width: 760px) { .badge-form { grid-template-columns: 1fr; } }
+  @media print {
+    body.print-badge > :not(#badge-sheet) { display: none !important; }
+    body.print-badge #badge-sheet { position: static; background: none; padding: 0; display: block; }
+    body.print-badge #badge-sheet .modal { border: 0; background: none; max-height: none; padding: 0; }
+    body.print-badge #badge-sheet .modal > :not(.badge-card) { display: none !important; }
+    body.print-badge .badge-card { border: 1px dashed #999; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
 
   /* le menu latéral : l'entrée active encadrée d'un filet, texte or */
   aside .brand img { box-shadow: none; border-radius: 0; }
@@ -245,12 +273,16 @@
   <div class="login-card">
     <img src="/assets/logo.png" alt="Pay243">
     <h1 id="login-title">Back-office</h1>
-    <p class="sub">Accès réservé à l'équipe Pay243, avec une clé back-office. Toutes les actions sont journalisées.</p>
-    <form id="f-key" novalidate>
-      <label for="l-key">Clé back-office</label><input id="l-key" name="key" type="password" autocomplete="off" spellcheck="false" aria-describedby="key-err">
-      <div class="field-err" id="key-err" hidden></div>
-      <button class="btn full">Se connecter</button>
-    </form>
+    <p class="sub">Accès réservé à l'équipe Pay243 : présentez le QR code de votre badge d'accès à la caméra. Toutes les actions sont journalisées.</p>
+    <div class="scan-box" id="scan-box">
+      <div class="scan" id="scan" hidden><video id="scan-video" playsinline muted></video><span class="scan-frame" aria-hidden="true"></span></div>
+      <p class="muted scan-hint" id="scan-hint" hidden>Placez le QR code du badge dans le cadre, il est lu automatiquement.</p>
+      <div class="field-err" id="badge-err" role="alert" hidden></div>
+      <button class="btn full" id="scan-start" type="button"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 8V5a1 1 0 0 1 1-1h3M16 4h3a1 1 0 0 1 1 1v3M20 16v3a1 1 0 0 1-1 1h-3M8 20H5a1 1 0 0 1-1-1v-3M7 12h10"/></svg>Scanner mon badge</button>
+      <button class="btn light full" id="scan-stop" type="button" hidden>Arrêter la caméra</button>
+      <button class="btn light full" id="scan-import" type="button">Importer l'image du QR code</button>
+      <input id="scan-file" type="file" accept="image/*" hidden>
+    </div>
   </div>
 </section>
 
@@ -271,6 +303,7 @@
 </div>
 <div id="zoom" class="modal-bg" hidden></div>
 
+<script src="/vendor/jsQR.js"></script>
 <script>
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -323,23 +356,79 @@ const reasonField = (label = 'Motif (journalisé)') => ({ name: 'reason', label,
 // =====================================================================
 //  Connexion
 // =====================================================================
-/** Erreur sur le champ de la clé : cadre rouge, astérisque, message dessous. */
-const keyErr = (m) => {
-  $('#l-key').setAttribute('aria-invalid', m ? 'true' : 'false');
-  $('label[for="l-key"]').classList.toggle('req', !!m);
-  $('#key-err').hidden = !m; $('#key-err').textContent = m || '';
-  if (m) $('#l-key').focus();
+// Le badge (QR code) est lu par la caméra ou dans une image, envoyé une fois au serveur et échangé contre une
+// session de 8 h au plus. Le navigateur ne garde que cette session, jamais le contenu du badge.
+const badgeErr = (m) => { $('#badge-err').hidden = !m; $('#badge-err').textContent = m || ''; };
+let SCAN = null; // { stream, timer }
+let BUSY = false;
+const canvas = document.createElement('canvas');
+const ctx2d = canvas.getContext('2d', { willReadFrequently: true });
+/** Cherche un QR code dans une image ou une vidéo, réduite à `max` pixels de côté. */
+function readQR(src, w, h, max) {
+  const k = Math.min(1, max / Math.max(w, h));
+  canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
+  ctx2d.drawImage(src, 0, 0, canvas.width, canvas.height);
+  const img = ctx2d.getImageData(0, 0, canvas.width, canvas.height);
+  return window.jsQR?.(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' })?.data || null;
+}
+function stopScan() {
+  if (SCAN) { clearInterval(SCAN.timer); SCAN.stream.getTracks().forEach((t) => t.stop()); SCAN = null; }
+  $('#scan-video').srcObject = null;
+  $('#scan').hidden = true; $('#scan-hint').hidden = true; $('#scan-stop').hidden = true; $('#scan-start').hidden = false;
+}
+async function badgeLogin(text) {
+  stopScan();
+  if (!/^P243B1\./.test(text)) return badgeErr('Ce QR code n’est pas un badge d’accès Pay243.');
+  if (BUSY) return; BUSY = true; badgeErr();
+  $$('#scan-box button').forEach((b) => { b.disabled = true; });
+  try {
+    const r = await api('POST', '/auth/badge', { badge: text });
+    setToken(r.token); await start();
+  } catch (x) {
+    TOKEN = null; try { sessionStorage.removeItem('pay243_admin'); } catch {}
+    badgeErr(x.message);
+  } finally { BUSY = false; $$('#scan-box button').forEach((b) => { b.disabled = false; }); }
+}
+$('#scan-start').onclick = async () => {
+  badgeErr();
+  if (!window.jsQR) return badgeErr('Le lecteur de QR code n’a pas pu être chargé. Rechargez la page.');
+  if (!navigator.mediaDevices?.getUserMedia) return badgeErr('La caméra n’est pas disponible dans ce navigateur (une connexion https est nécessaire). Importez l’image du QR code.');
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+  } catch (e) {
+    return badgeErr(e.name === 'NotAllowedError' ? 'Accès à la caméra refusé. Autorisez la caméra pour ce site, ou importez l’image du QR code.'
+      : e.name === 'NotFoundError' || e.name === 'OverconstrainedError' ? 'Aucune caméra détectée sur cet appareil. Importez l’image du QR code.'
+      : 'Impossible d’ouvrir la caméra (elle est peut-être utilisée par une autre application). Importez l’image du QR code.');
+  }
+  const v = $('#scan-video'); v.srcObject = stream; await v.play().catch(() => {});
+  $('#scan').hidden = false; $('#scan-hint').hidden = false; $('#scan-stop').hidden = false; $('#scan-start').hidden = true;
+  SCAN = { stream, timer: setInterval(() => {
+    if (!SCAN || v.readyState < 2 || !v.videoWidth) return;
+    const text = readQR(v, v.videoWidth, v.videoHeight, 720);
+    if (text) badgeLogin(text);
+  }, 180) };
 };
-$('#l-key').oninput = () => keyErr();
-$('#f-key').onsubmit = (e) => { e.preventDefault(); run(e.submitter, async () => {
-  const key = $('#l-key').value.trim();
-  if (!key) return keyErr('Saisissez votre clé back-office.');
-  try { setToken(key); await start(); $('#l-key').value = ''; keyErr(); } catch (x) { TOKEN = null; try { sessionStorage.removeItem('pay243_admin'); } catch {} keyErr(x.message); }
-}); };
+$('#scan-stop').onclick = stopScan;
+$('#scan-import').onclick = () => { badgeErr(); $('#scan-file').click(); };
+$('#scan-file').onchange = async (e) => {
+  const file = e.target.files[0]; e.target.value = '';
+  if (!file) return;
+  if (!window.jsQR) return badgeErr('Le lecteur de QR code n’a pas pu être chargé. Rechargez la page.');
+  if (!file.type.startsWith('image/')) return badgeErr('Choisissez une image (photo ou capture d’écran du QR code).');
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    let text = null;
+    for (const max of [1200, 800, 2000, 500]) { text = readQR(img, img.naturalWidth, img.naturalHeight, max); if (text) break; }
+    if (!text) return badgeErr('Aucun QR code lisible dans cette image. Essayez une image plus nette, où le QR code est entier.');
+    await badgeLogin(text);
+  } catch { badgeErr('Image illisible. Essayez une capture d’écran au format PNG ou JPG.'); } finally { URL.revokeObjectURL(url); }
+};
 function setToken(t) { TOKEN = t; try { sessionStorage.setItem('pay243_admin', t); } catch {} }
 function logout() {
-  TOKEN = null; ME = null; freeBlobs(); try { sessionStorage.removeItem('pay243_admin'); } catch {}
-  $('#shell').hidden = true; $('#login').hidden = false; keyErr(); setTimeout(() => $('#l-key').focus(), 30);
+  TOKEN = null; ME = null; freeBlobs(); stopScan(); try { sessionStorage.removeItem('pay243_admin'); } catch {}
+  $('#shell').hidden = true; $('#login').hidden = false; badgeErr(); setTimeout(() => $('#scan-start').focus(), 30);
 }
 $('#logout').onclick = logout;
 
@@ -359,6 +448,7 @@ const IC = {
   audit: '<path d="M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7"/>',
   support: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11h7M8.5 14.5h4"/>',
   disputes: '<path d="M12 3 4 6v6c0 4.5 3.4 8.3 8 9 4.6-.7 8-4.5 8-9V6z"/><path d="m9 12 2 2 4-4"/>',
+  badges: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M10 3v3h4V3M8.5 10h3v3h-3zM14 10h1.5M14 13h1.5M8.5 16.5h7"/>',
 };
 const SECTIONS = [
   { id: 'dashboard', label: 'Tableau de bord', perm: 'dashboard.view', render: renderDashboard },
@@ -371,6 +461,7 @@ const SECTIONS = [
   { id: 'support', label: 'Support', perm: 'support.view', render: renderSupport },
   { id: 'disputes', label: 'Litiges', perm: 'support.view', render: renderDisputes },
   { id: 'recon', label: 'Rapprochement', perm: 'recon.view', render: renderRecon },
+  { id: 'badges', label: 'Badges d’accès', perm: 'badges.manage', render: renderBadges },
   { id: 'settings', label: 'Paramètres', perm: 'settings.view', render: renderSettings },
   { id: 'audit', label: 'Journal d’audit', perm: 'audit.view', render: renderAudit },
 ];
@@ -390,7 +481,7 @@ $('#burger').onclick = () => $('#side').classList.toggle('open');
 async function start() {
   ME = await api('GET', '/me');
   $('#login').hidden = true; $('#shell').hidden = false;
-  $('#me-name').textContent = ME.name + ' (clé)';
+  $('#me-name').textContent = ME.via === 'badge' ? ME.name : ME.name + ' (clé)';
   $('#me-role').textContent = ME.role_label;
   $('#mode').textContent = ME.mode === 'live' ? 'PRODUCTION' : 'MODE DÉMO'; $('#mode').classList.toggle('live', ME.mode === 'live');
   $('#nav').innerHTML = SECTIONS.filter((s) => can(s.perm)).map((s) => `<button data-go="${s.id}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${IC[s.id]}</svg>${s.label}<span class="count" data-count="${s.id}" hidden></span></button>`).join('');
@@ -1082,6 +1173,98 @@ async function loadExceptions() {
 }
 
 // =====================================================================
+//  Badges d'accès (QR code) : création et révocation, super administrateur uniquement
+// =====================================================================
+const BADGE_STATUS = { active: ['Actif', 'active'], expired: ['Expiré', 'expired'], revoked: ['Révoqué', 'revoked'] };
+const DURATIONS = [[90, '3 mois'], [180, '6 mois'], [365, '1 an'], [730, '2 ans']];
+const longDate = (s) => (s ? new Date(s).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) : '—');
+async function renderBadges() {
+  const r = await api('GET', '/badges');
+  $('#view').innerHTML = `
+    <div class="card"><h2>Nouveau badge</h2>
+      <p class="muted" style="margin-top:-6px">Le QR code contient la clé d'accès, le nom complet et la fonction. Il n'est enregistré ni dans l'application ni sur le serveur : il s'affiche une seule fois, imprimez-le ou téléchargez-le aussitôt.</p>
+      <form class="badge-form" id="f-badge" novalidate>
+        <div><label for="b-name">Nom complet</label><input id="b-name" name="full_name" maxlength="80" autocomplete="off" placeholder="Prénom Nom" aria-describedby="b-name-err"></div>
+        <div><label for="b-role">Fonction</label><select id="b-role" name="role">${r.roles.map((x) => `<option value="${esc(x.id)}" ${x.id === 'support' ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}</select></div>
+        <div><label for="b-days">Validité</label><select id="b-days" name="days">${DURATIONS.map(([d, l]) => `<option value="${d}" ${d === 365 ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <button class="btn">Créer le badge</button>
+      </form>
+      <div class="field-err" id="b-name-err" hidden></div>
+      <p class="muted" id="b-role-desc" style="margin:10px 0 0"></p>
+    </div>
+    <div class="card tbl"><h2>Badges émis</h2>${r.data.length ? `<table><thead><tr><th>Titulaire</th><th>Fonction</th><th>Émis le</th><th>Expire le</th><th>État</th><th></th></tr></thead><tbody>${r.data.map((b) => `<tr>
+      <td><b>${esc(b.full_name)}</b><div class="muted mono">${esc(b.id)}</div></td>
+      <td><span class="pill role ${esc(b.role)}">${esc(b.role_label)}</span></td>
+      <td class="muted">${longDate(b.issued_at)}<div>par ${esc(b.issued_by || '—')}</div></td>
+      <td class="muted">${longDate(b.expires_at)}</td>
+      <td><span class="pill ${BADGE_STATUS[b.status][1]}">${BADGE_STATUS[b.status][0]}</span>${b.revoked_at ? `<div class="muted">${dt(b.revoked_at)}</div>` : ''}</td>
+      <td>${b.status === 'revoked' ? '' : `<button class="btn light sm" data-revoke="${esc(b.id)}" data-name="${esc(b.full_name)}">Révoquer</button>`}</td></tr>`).join('')}</tbody></table>`
+      : '<p class="muted">Aucun badge émis pour l’instant.</p>'}
+      <p class="muted">Un badge perdu ou un départ : révoquez-le. L'accès est coupé tout de suite, y compris pour une session déjà ouverte.</p></div>`;
+
+  const desc = () => { $('#b-role-desc').textContent = r.roles.find((x) => x.id === $('#b-role').value)?.description || ''; };
+  $('#b-role').onchange = desc; desc();
+  const nameErr = (m) => {
+    $('#b-name').setAttribute('aria-invalid', m ? 'true' : 'false');
+    $('label[for="b-name"]').classList.toggle('req', !!m);
+    $('#b-name-err').hidden = !m; $('#b-name-err').textContent = m || '';
+    if (m) $('#b-name').focus();
+  };
+  $('#b-name').oninput = () => nameErr();
+  $('#f-badge').onsubmit = (e) => { e.preventDefault(); run(e.submitter, async () => {
+    const f = Object.fromEntries(new FormData(e.target));
+    const name = f.full_name.trim().replace(/\s+/g, ' ');
+    if (name.length < 3) return nameErr('Saisissez le nom complet du titulaire (3 caractères au moins).');
+    try {
+      const created = await api('POST', '/badges', { full_name: name, role: f.role, days: Number(f.days) });
+      e.target.reset(); desc(); nameErr();
+      await renderBadges();
+      showBadge(created);
+    } catch (x) { if (x.code === 'invalid_name') nameErr(x.message); else throw x; }
+  }); };
+  $$('[data-revoke]').forEach((b) => b.onclick = async () => {
+    const v = await dialog({ title: `Révoquer le badge de ${b.dataset.name} ?`, text: 'Le badge ne permettra plus de se connecter et sa session en cours est fermée tout de suite. C’est définitif : il faudra en créer un nouveau.', fields: [reasonField('Motif (badge perdu, départ…), journalisé')], confirm: 'Révoquer', danger: true });
+    if (v) run(b, async () => { await api('POST', `/badges/${b.dataset.revoke}/revoke`, { reason: v.reason }); toast('Badge révoqué.'); await renderBadges(); });
+  });
+}
+
+/** Badge tout juste créé : seule occasion de l'imprimer ou de le télécharger. Rien n'est gardé une fois la fenêtre fermée. */
+function showBadge({ badge, qr_svg }) {
+  const bg = document.createElement('div'); bg.className = 'modal-bg'; bg.id = 'badge-sheet';
+  bg.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="bs-title"><h3 id="bs-title">Badge créé</h3>
+    <div class="notice">Ce QR code n'est enregistré nulle part. Imprimez-le ou téléchargez-le maintenant : une fois cette fenêtre fermée, il ne pourra plus être affiché.</div>
+    <div class="badge-card"><div class="b-org">Pay243 · Back-office</div>${qr_svg}<div class="b-name">${esc(badge.full_name)}</div><div class="b-role">${esc(badge.role_label)}</div>
+      <div class="b-meta">Valable jusqu'au ${longDate(badge.expires_at)} · ${esc(badge.id)}</div></div>
+    <div class="foot"><button type="button" class="btn light" data-png>Télécharger (PNG)</button><button type="button" class="btn light" data-print>Imprimer</button><button type="button" class="btn" data-x>J'ai enregistré le badge</button></div></div>`;
+  document.body.appendChild(bg);
+  const close = () => { bg.remove(); document.body.classList.remove('print-badge'); };
+  $('[data-x]', bg).onclick = async () => {
+    const ok = await dialog({ title: 'Fermer le badge ?', text: 'Le QR code ne pourra plus être affiché. Sans copie, il faudra révoquer ce badge et en créer un nouveau.', confirm: 'Fermer' });
+    if (ok) close();
+  };
+  $('[data-print]', bg).onclick = () => { document.body.classList.add('print-badge'); window.print(); document.body.classList.remove('print-badge'); };
+  $('[data-png]', bg).onclick = (e) => run(e.currentTarget, async () => {
+    const url = URL.createObjectURL(new Blob([qr_svg.replace('<svg', '<svg width="520" height="520"')], { type: 'image/svg+xml' }));
+    try {
+      const img = new Image(); img.src = url; await img.decode();
+      const W = 640; const H = 860; const c = document.createElement('canvas'); c.width = W; c.height = H;
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, W, H);
+      g.textAlign = 'center'; g.fillStyle = '#7a5d1f'; g.font = '700 22px system-ui, sans-serif'; g.fillText('PAY243 · BACK-OFFICE', W / 2, 52);
+      g.imageSmoothingEnabled = false; g.drawImage(img, 60, 76, 520, 520);
+      g.fillStyle = '#16120a'; g.font = '700 38px system-ui, sans-serif'; g.fillText(badge.full_name, W / 2, 660, W - 40);
+      g.font = '600 28px system-ui, sans-serif'; g.fillText(badge.role_label, W / 2, 706, W - 40);
+      g.fillStyle = '#5b544a'; g.font = '18px ui-monospace, monospace'; g.fillText(`Valable jusqu'au ${longDate(badge.expires_at)} · ${badge.id}`, W / 2, 760, W - 40);
+      [['#007fff', 0], ['#f7d618', 1], ['#ce1021', 2]].forEach(([col, i]) => { g.fillStyle = col; g.fillRect((W / 3) * i, H - 14, W / 3 + 1, 14); });
+      const png = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+      const a = document.createElement('a'); a.href = URL.createObjectURL(png);
+      a.download = `badge-pay243-${badge.full_name.normalize('NFD').replace(/[^\w]+/g, '-').replace(/^-|-$/g, '').toLowerCase()}.png`;
+      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    } finally { URL.revokeObjectURL(url); }
+  });
+}
+
+// =====================================================================
 //  Paramètres de la plateforme
 // =====================================================================
 async function renderSettings() {
@@ -1120,9 +1303,9 @@ async function renderSettings() {
 // =====================================================================
 //  Journal d'audit
 // =====================================================================
-const ACTIONS = { 'staff.login': 'Connexion', 'staff.create': 'Membre ajouté', 'staff.update': 'Membre modifié', 'staff.reset_password': 'Mot de passe réinitialisé', 'staff.password_change': 'Mot de passe changé', 'user.view': 'Fiche consultée', 'user.suspend': 'Compte suspendu', 'user.reactivate': 'Compte réactivé', 'user.unlock_pin': 'PIN débloqué', 'user.revoke_sessions': 'Sessions fermées', 'user.kyc_level': 'Niveau KYC modifié', 'merchant.suspend': 'Marchand suspendu', 'merchant.reactivate': 'Marchand réactivé', 'merchant.revoke_keys': 'Clés révoquées', 'settings.update': 'Paramètres modifiés', 'kyc.view': 'Demande KYC consultée', 'kyc.view_file': 'Pièce consultée', 'kyc.approve': 'KYC validé', 'kyc.reject': 'KYC refusé' };
+const ACTIONS = { 'badge.login': 'Connexion (badge)', 'badge.create': 'Badge créé', 'badge.revoke': 'Badge révoqué', 'staff.login': 'Connexion', 'staff.create': 'Membre ajouté', 'staff.update': 'Membre modifié', 'staff.reset_password': 'Mot de passe réinitialisé', 'staff.password_change': 'Mot de passe changé', 'user.view': 'Fiche consultée', 'user.suspend': 'Compte suspendu', 'user.reactivate': 'Compte réactivé', 'user.unlock_pin': 'PIN débloqué', 'user.revoke_sessions': 'Sessions fermées', 'user.kyc_level': 'Niveau KYC modifié', 'merchant.suspend': 'Marchand suspendu', 'merchant.reactivate': 'Marchand réactivé', 'merchant.revoke_keys': 'Clés révoquées', 'settings.update': 'Paramètres modifiés', 'kyc.view': 'Demande KYC consultée', 'kyc.view_file': 'Pièce consultée', 'kyc.approve': 'KYC validé', 'kyc.reject': 'KYC refusé' };
 async function renderAudit() {
-  $('#view').innerHTML = `<form class="toolbar" id="f-audit"><input name="actor" placeholder="Auteur (nom ou email)"><select name="action"><option value="">Toutes les actions</option><option value="user.">Utilisateurs</option><option value="merchant.">Marchands</option><option value="kyc.">KYC</option><option value="recon">Rapprochement</option><option value="settings.">Paramètres</option></select><input name="target" placeholder="Cible (usr_…, mch_…)"><button class="btn">Filtrer</button></form><div class="card tbl" id="audit-list"></div>`;
+  $('#view').innerHTML = `<form class="toolbar" id="f-audit"><input name="actor" placeholder="Auteur (nom ou email)"><select name="action"><option value="">Toutes les actions</option><option value="user.">Utilisateurs</option><option value="merchant.">Marchands</option><option value="kyc.">KYC</option><option value="recon">Rapprochement</option><option value="settings.">Paramètres</option><option value="badge.">Badges</option></select><input name="target" placeholder="Cible (usr_…, mch_…)"><button class="btn">Filtrer</button></form><div class="card tbl" id="audit-list"></div>`;
   const load = async () => {
     const qs = new URLSearchParams([...new FormData($('#f-audit'))].filter(([, v]) => v)); qs.set('limit', '300');
     const r = await api('GET', '/audit?' + qs);
@@ -1132,7 +1315,7 @@ async function renderAudit() {
   await load();
 }
 
-if (TOKEN) start().catch(() => logout()); else setTimeout(() => $('#l-key').focus(), 30);
+if (TOKEN) start().catch(() => logout()); else setTimeout(() => $('#scan-start').focus(), 30);
 </script>
 </body>
 </html>

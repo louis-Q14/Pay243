@@ -48,6 +48,9 @@ export function createApp() {
   app.use('/v1', authRouter, settingsRouter, walletRouter, disputesRouter, kycRouter, supportRouter, backofficeRouter, adminRouter, reconRouter, supportAdminRouter, disputesAdminRouter, merchantAdminRouter, merchantApiRouter, checkoutRouter);
   app.use(callbackRouter, sandboxRouter);
 
+  // Lecteur de QR code du back-office (connexion par badge), servi depuis le paquet npm : aucun CDN externe.
+  const jsQRFile = path.join(here, '..', 'node_modules', 'jsqr', 'dist', 'jsQR.js');
+  app.get('/vendor/jsQR.js', (_req, res) => res.set('Cache-Control', 'public, max-age=86400').sendFile(jsQRFile));
   app.get('/checkout/:id', checkoutFrameHeaders, (_req, res) => res.sendFile(path.join(publicDir, 'checkout.html')));
   app.use(express.static(publicDir, { extensions: ['html'] }));
 

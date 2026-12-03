@@ -30,7 +30,7 @@ const server = createApp().listen(config.port, () => {
   console.log(`  Back-office : ${config.baseUrl}/admin`);
   const generated = config.admin.keys.find((a) => a.generated);
   if (generated) console.log(`  Clé back-office (sandbox, régénérée à chaque démarrage) : ${generated.key}`);
-  if (!config.admin.keys.length) console.warn('  ⚠ Aucune clé ADMIN_KEYS : le back-office est inaccessible. Définissez ADMIN_KEYS="nom:clé[:rôle]".');
+  if (!config.admin.keys.length) console.warn('  ⚠ Aucune clé ADMIN_KEYS (accès de secours). Le back-office reste accessible par badge : créez le premier avec npm run admin:badge -- --name "Prénom Nom".');
 });
 
 // Arrêt propre : on termine les requêtes en cours avant de fermer la base.
