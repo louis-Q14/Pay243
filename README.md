@@ -248,7 +248,7 @@ On se connecte au back-office **en scannant son badge d'accès** : un QR code si
 
 Création, connexion et révocation sont inscrites au journal d'audit, au nom du titulaire du badge.
 
-Les clés `ADMIN_KEYS="nom:clé[:rôle],…"` (24 caractères min., rôle par défaut `super_admin`) restent valables pour les scripts et l'accès de secours, par l'API (`Authorization: Bearer <clé>`). Elles ne servent plus sur la page de connexion.
+Les clés `ADMIN_KEYS="nom:clé[:rôle],…"` (24 caractères min., rôle par défaut `super_admin`) restent valables pour l'accès de secours : champ « Clé back-office » de la page de connexion, ou par l'API (`Authorization: Bearer <clé>`) pour les scripts.
 
 | Rôle | Accès |
 |---|---|

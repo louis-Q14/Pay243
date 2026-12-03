@@ -209,6 +209,8 @@
   .scan-frame { position: absolute; inset: 16%; border: 2px solid var(--gold); box-shadow: 0 0 0 999px rgba(0, 0, 0, .42); }
   .scan-hint { margin: 8px 0 0; text-align: center; }
   .btn.full + .btn.full { margin-top: 10px; }
+  .or-sep { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; margin: 22px 0 2px; color: var(--muted); font-size: 12px; }
+  .or-sep::before, .or-sep::after { content: ""; flex: 1; height: 1px; background: var(--line-2); }
   .badge-card { background: #fff; color: #16120a; border-radius: 4px; padding: 22px 22px 18px; text-align: center; max-width: 320px; margin: 8px auto 0; }
   .badge-card svg { width: 100%; height: auto; display: block; }
   .badge-card .b-org { font-size: 12px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #7a5d1f; }
@@ -273,7 +275,7 @@
   <div class="login-card">
     <img src="/assets/logo.png" alt="Pay243">
     <h1 id="login-title">Back-office</h1>
-    <p class="sub">Accès réservé à l'équipe Pay243 : présentez le QR code de votre badge d'accès à la caméra. Toutes les actions sont journalisées.</p>
+    <p class="sub">Accès réservé à l'équipe Pay243 : présentez le QR code de votre badge d'accès à la caméra, ou saisissez votre clé back-office. Toutes les actions sont journalisées.</p>
     <div class="scan-box" id="scan-box">
       <div class="scan" id="scan" hidden><video id="scan-video" playsinline muted></video><span class="scan-frame" aria-hidden="true"></span></div>
       <p class="muted scan-hint" id="scan-hint" hidden>Placez le QR code du badge dans le cadre, il est lu automatiquement.</p>
@@ -283,6 +285,12 @@
       <button class="btn light full" id="scan-import" type="button">Importer l'image du QR code</button>
       <input id="scan-file" type="file" accept="image/*" hidden>
     </div>
+    <div class="or-sep"><span>ou avec une clé back-office</span></div>
+    <form id="f-key" novalidate>
+      <label for="l-key">Clé back-office</label><input id="l-key" name="key" type="password" autocomplete="off" spellcheck="false" aria-describedby="key-err">
+      <div class="field-err" id="key-err" hidden></div>
+      <button class="btn light full">Se connecter avec la clé</button>
+    </form>
   </div>
 </section>
 
@@ -425,10 +433,24 @@ $('#scan-file').onchange = async (e) => {
     await badgeLogin(text);
   } catch { badgeErr('Image illisible. Essayez une capture d’écran au format PNG ou JPG.'); } finally { URL.revokeObjectURL(url); }
 };
+/** Connexion par clé back-office (ADMIN_KEYS) : erreur sur le champ, cadre rouge, astérisque, message dessous. */
+const keyErr = (m) => {
+  $('#l-key').setAttribute('aria-invalid', m ? 'true' : 'false');
+  $('label[for="l-key"]').classList.toggle('req', !!m);
+  $('#key-err').hidden = !m; $('#key-err').textContent = m || '';
+  if (m) $('#l-key').focus();
+};
+$('#l-key').oninput = () => keyErr();
+$('#f-key').onsubmit = (e) => { e.preventDefault(); run(e.submitter, async () => {
+  const key = $('#l-key').value.trim();
+  if (!key) return keyErr('Saisissez votre clé back-office.');
+  stopScan(); badgeErr();
+  try { setToken(key); await start(); $('#l-key').value = ''; keyErr(); } catch (x) { TOKEN = null; try { sessionStorage.removeItem('pay243_admin'); } catch {} keyErr(x.message); }
+}); };
 function setToken(t) { TOKEN = t; try { sessionStorage.setItem('pay243_admin', t); } catch {} }
 function logout() {
   TOKEN = null; ME = null; freeBlobs(); stopScan(); try { sessionStorage.removeItem('pay243_admin'); } catch {}
-  $('#shell').hidden = true; $('#login').hidden = false; badgeErr(); setTimeout(() => $('#scan-start').focus(), 30);
+  $('#shell').hidden = true; $('#login').hidden = false; badgeErr(); keyErr(); $('#l-key').value = ''; setTimeout(() => $('#scan-start').focus(), 30);
 }
 $('#logout').onclick = logout;
 
