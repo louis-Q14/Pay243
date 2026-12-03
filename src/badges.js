@@ -27,6 +27,11 @@ export async function issueBadge({ full_name, role, days = 365, issued_by, roles
   if (!roles[role]) throw new HttpError(400, 'invalid_role', `Fonction inconnue. Fonctions : ${Object.keys(roles).join(', ')}.`);
   const d = Number(days);
   if (!Number.isInteger(d) || d < 1 || d > 730) throw new HttpError(400, 'invalid_days', 'Durée de validité : 1 à 730 jours.');
+  if (role === 'super_admin') {
+    // Un seul super administrateur : un nouveau badge super admin exige de révoquer (ou laisser expirer) l'actuel.
+    const current = await q.get('SELECT full_name FROM admin_badges WHERE role=? AND revoked_at IS NULL AND expires_at > ?', 'super_admin', new Date().toISOString());
+    if (current) throw new HttpError(409, 'super_admin_exists', `Il ne peut y avoir qu'un seul super administrateur (${current.full_name}). Révoquez d'abord son badge.`);
+  }
   const iat = Math.floor(Date.now() / 1000);
   const exp = iat + d * 86400;
   const card = { id: newId('bdg'), full_name: name, role, issued_at: new Date(iat * 1000).toISOString(), expires_at: new Date(exp * 1000).toISOString(), issued_by: issued_by || null };

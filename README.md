@@ -243,6 +243,7 @@ On se connecte au back-office **en scannant son badge d'accès** : un QR code si
 
 - **Créer un badge** : rubrique **Badges d'accès** (super administrateur uniquement) : nom complet, fonction, validité de 3 mois à 2 ans. Le QR code s'affiche une seule fois : imprimez-le ou téléchargez-le (PNG).
 - **Premier badge** (aucun super administrateur encore) : dans la console du service web (Easypanel), `npm run admin:badge -- --name "Prénom Nom"` (options `--role`, `--days`). Le QR code s'affiche dans le terminal : faites-en une capture et importez-la sur `/admin`. En local avec PGlite, arrêtez d'abord le serveur.
+- **Un seul super administrateur** : un nouveau badge super admin est refusé tant qu'un badge super admin est actif. Révoquez d'abord l'ancien.
 - **Révoquer** : bouton « Révoquer » dans la liste des badges (badge perdu, départ). L'accès est coupé tout de suite, même pour une session déjà ouverte. Un badge expiré est refusé de la même façon.
 - Les badges sont signés avec `ADMIN_BADGE_SECRET` (dérivé de `JWT_SECRET` s'il est absent). Changer ce secret invalide tous les badges émis.
 

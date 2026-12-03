@@ -51,6 +51,19 @@ test('badge : création réservée au super administrateur, données vérifiées
   assert.equal((await chef('POST', '/badges', { full_name: 'Paul Kasongo', role: 'support', days: 5000 })).body.error?.code, 'invalid_days');
 });
 
+test('badge : un seul super administrateur ; un nouveau badge super admin exige de révoquer l’ancien', async () => {
+  const first = await chef('POST', '/badges', { full_name: 'Joseph Ilunga', role: 'super_admin' });
+  assert.equal(first.status, 201, JSON.stringify(first.body));
+  const second = await chef('POST', '/badges', { full_name: 'Autre Personne', role: 'super_admin' });
+  assert.equal(second.status, 409);
+  assert.equal(second.body.error?.code, 'super_admin_exists');
+  assert.match(second.body.error.message, /Joseph Ilunga/);
+  await chef('POST', `/badges/${first.body.badge.id}/revoke`, { reason: 'Remplacé' });
+  const third = await chef('POST', '/badges', { full_name: 'Autre Personne', role: 'super_admin' });
+  assert.equal(third.status, 201, 'après révocation, un nouveau super administrateur peut être créé');
+  await chef('POST', `/badges/${third.body.badge.id}/revoke`, {});
+});
+
 test('badge : le scan ouvre une session avec le nom et la fonction du badge', async () => {
   const { text } = (await chef('POST', '/badges', { full_name: 'Amani Kabeya', role: 'admin' })).body;
   const r = await login(text);
