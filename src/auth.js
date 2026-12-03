@@ -153,4 +153,4 @@ export async function requireMerchantKey(req, _res, next) {
   next();
 }
 
-// Back-office : voir src/staff.js (rôles, permissions, sessions de l'équipe).
+// Back-office : voir src/staff.js (rôles, permissions, clés ADMIN_KEYS).

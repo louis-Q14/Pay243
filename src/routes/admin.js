@@ -1,19 +1,14 @@
 import { Router } from 'express';
 import { ACCESS_LABELS, accessOf, businessProfileOf } from '../services/merchants.js';
 import crypto from 'node:crypto';
-import { assertNewPassword, hashSecret, verifySecret } from '../auth.js';
+import { hashSecret } from '../auth.js';
 import { config } from '../config.js';
 import { q, tx } from '../db.js';
 import { auditLedger, serializeTxn } from '../ledger.js';
-import { rateLimit } from '../middleware.js';
-import { issueOtp, verifyOtp } from '../otp.js';
-import { emailProvider, layoutHtml, layoutText } from '../providers/email/index.js';
+import { issueOtp } from '../otp.js';
 import { appUrl, notifyUser } from '../services/notify.js';
 import { listPlatformSettings, updatePlatformSettings } from '../services/platformSettings.js';
-import {
-  ROLES, actorLabel, assertNotLastSuperAdmin, can, canManageRole, hasPermission, checkStaffPassword, createStaff, markLogin, permissionsOf,
-  requireStaff, serializeStaff, signStaffToken, temporaryPassword,
-} from '../staff.js';
+import { ROLES, actorLabel, can, hasPermission, requireStaff } from '../staff.js';
 import { HttpError, formatMoney, newId, normalizeEmail, normalizePhone, now, parseJson } from '../util.js';
 import { normalizeHandle } from './settings.js';
 import { staffStartTicket } from '../services/support.js';
@@ -23,12 +18,6 @@ import { isUniqueViolation } from '../db.js';
 import { markBankWithdrawalPaid, rejectBankWithdrawal } from '../services/bankWithdrawals.js';
 
 export const backofficeRouter = Router();
-const loginLimiter = rateLimit({ name: 'staff_login', max: config.rateLimits.auth });
-const staffAccountLimiter = rateLimit({
-  name: 'staff_login_account', windowMs: 15 * 60_000, max: config.rateLimits.loginPerAccount,
-  keyOf: (req) => (req.body?.email ? String(req.body.email).trim().toLowerCase().slice(0, 254) : `ip:${req.ip}`),
-  message: 'Trop de tentatives pour ce compte. Réessayez dans un quart d’heure.',
-});
 
 /** Journal d'audit : qui, quoi, sur quoi, depuis où. */
 export async function logAction(req, action, target, details) {
@@ -36,43 +25,14 @@ export async function logAction(req, action, target, details) {
     actorLabel(req.admin), req.admin.id || null, action, target || null, details ? JSON.stringify(details) : null, req.ip || null, now());
 }
 
-// =====================================================================
-//  Connexion de l'équipe : email + mot de passe, puis code envoyé par email (à chaque connexion)
-// =====================================================================
-backofficeRouter.post('/admin/auth/login', loginLimiter, staffAccountLimiter, async (req, res) => {
-  const { email, password, otp_code } = req.body || {};
-  const s = await checkStaffPassword(email, password);
-  if (!otp_code) {
-    const sent = await issueOtp(s.email, 'staff_login').catch((e) => { if (e.code === 'otp_too_soon') return null; throw e; });
-    return res.json({ otp_required: true, channel: 'email', message: `Code envoyé à ${s.email.replace(/^(.{2}).*@/, '$1•••@')}.`, ...(sent?.sandbox_code ? { sandbox_code: sent.sandbox_code } : {}) });
-  }
-  await verifyOtp(s.email, 'staff_login', otp_code);
-  await markLogin(s.id);
-  await q.run('INSERT INTO admin_audit (actor, staff_id, action, target, details, ip, created_at) VALUES (?,?,?,?,?,?,?)',
-    `${s.full_name} <${s.email}>`, s.id, 'staff.login', s.id, null, req.ip || null, now());
-  res.json({ token: signStaffToken(s.id), staff: serializeStaff(s), must_change_password: !!s.must_change_password });
-});
-
+// Toutes les routes du back-office exigent une clé ADMIN_KEYS.
 backofficeRouter.use('/admin', requireStaff);
 
 backofficeRouter.get('/admin/me', (req, res) => {
   res.json({
     id: req.admin.id, name: req.admin.name, email: req.admin.email, role: req.admin.role, role_label: ROLES[req.admin.role].label,
-    permissions: req.admin.permissions, via: req.admin.via, must_change_password: !!req.admin.mustChangePassword, mode: config.mode,
+    permissions: req.admin.permissions, via: req.admin.via, mode: config.mode,
   });
-});
-
-/** Changement de son propre mot de passe (obligatoire après un mot de passe provisoire). */
-backofficeRouter.post('/admin/auth/password', async (req, res) => {
-  if (req.admin.via !== 'session') throw new HttpError(400, 'not_a_session', 'Réservé aux comptes de l’équipe.');
-  const { current_password, new_password } = req.body || {};
-  if (!(await verifySecret(current_password || '', req.admin.staff.password_hash))) throw new HttpError(401, 'invalid_password', 'Mot de passe actuel incorrect.');
-  assertNewPassword(new_password);
-  if (String(new_password).length < 12) throw new HttpError(400, 'weak_password', 'Pour le back-office, 12 caractères minimum.');
-  if (current_password === new_password) throw new HttpError(400, 'same_password', 'Choisissez un mot de passe différent.');
-  await q.run('UPDATE staff SET password_hash=?, must_change_password=FALSE, sessions_valid_after=? WHERE id=?', await hashSecret(new_password), Date.now(), req.admin.id);
-  await logAction(req, 'staff.password_change', req.admin.id);
-  res.json({ token: signStaffToken(req.admin.id) });
 });
 
 // =====================================================================
@@ -664,84 +624,6 @@ backofficeRouter.post('/admin/merchants/:id/revoke-keys', can('merchants.manage'
   const r = await q.run('UPDATE api_keys SET revoked_at=? WHERE merchant_id=? AND revoked_at IS NULL', now(), req.params.id);
   await logAction(req, 'merchant.revoke_keys', req.params.id, { reason, revoked: r.changes });
   res.json({ revoked: r.changes });
-});
-
-// =====================================================================
-//  Équipe
-// =====================================================================
-backofficeRouter.get('/admin/roles', (req, res) => {
-  res.json({ data: Object.entries(ROLES).map(([id, r]) => ({ id, ...r, permissions: permissionsOf(id), assignable: canManageRole(req.admin.role, id) })) });
-});
-
-backofficeRouter.get('/admin/staff', can('staff.view'), async (_req, res) => {
-  res.json({ data: (await q.all('SELECT * FROM staff ORDER BY created_at ASC')).map(serializeStaff) });
-});
-
-function sendInvite(staff, password, inviter) {
-  const content = {
-    preheader: 'Votre accès au back-office Pay243',
-    title: 'Votre accès au back-office Pay243',
-    paragraphs: [`${inviter} vous a ouvert un accès au back-office Pay243 avec le rôle « ${ROLES[staff.role].label} ».`, 'Connectez-vous avec cette adresse et le mot de passe provisoire ci-dessous. Vous devrez en choisir un nouveau, et un code de vérification vous sera envoyé à chaque connexion.'],
-    details: [['Identifiant', staff.email], ['Mot de passe provisoire', password], ['Rôle', ROLES[staff.role].label]],
-    cta: { label: 'Ouvrir le back-office', url: appUrl('/admin') },
-    footer: 'Ne transférez jamais cet email. Si vous ne vous attendiez pas à cet accès, prévenez immédiatement l’équipe Pay243.',
-  };
-  emailProvider().send({ to: staff.email, subject: 'Votre accès au back-office Pay243', text: layoutText(content), html: layoutHtml(content), tag: 'staff' })
-    .catch((e) => console.error('[staff:invite]', e.message));
-}
-
-backofficeRouter.post('/admin/staff', can('staff.manage'), async (req, res) => {
-  const { email, full_name, role } = req.body || {};
-  if (!ROLES[role]) throw new HttpError(400, 'invalid_role', 'Rôle inconnu.');
-  if (!canManageRole(req.admin.role, role)) throw new HttpError(403, 'forbidden', `Vous ne pouvez pas attribuer le rôle « ${ROLES[role].label} ».`);
-  const { staff, password } = await createStaff({ email, full_name, role, created_by: actorLabel(req.admin) });
-  await logAction(req, 'staff.create', staff.id, { email: staff.email, role });
-  sendInvite(staff, password, req.admin.name);
-  res.status(201).json({ staff: serializeStaff(staff), temporary_password: password, notice: 'Mot de passe provisoire envoyé par email ; il ne sera plus affiché.' });
-});
-
-const findStaff = async (id) => {
-  const s = await q.get('SELECT * FROM staff WHERE id=?', id);
-  if (!s) throw new HttpError(404, 'staff_not_found', 'Membre introuvable.');
-  return s;
-};
-
-backofficeRouter.patch('/admin/staff/:id', can('staff.manage'), async (req, res) => {
-  const s = await findStaff(req.params.id);
-  if (s.id === req.admin.id) throw new HttpError(400, 'self_edit', 'Vous ne pouvez pas modifier votre propre rôle ou statut.');
-  if (!canManageRole(req.admin.role, s.role)) throw new HttpError(403, 'forbidden', 'Ce membre a un rôle égal ou supérieur au vôtre.');
-  const next = { role: s.role, status: s.status, full_name: s.full_name };
-  if (req.body?.role !== undefined) {
-    if (!ROLES[req.body.role]) throw new HttpError(400, 'invalid_role', 'Rôle inconnu.');
-    if (!canManageRole(req.admin.role, req.body.role)) throw new HttpError(403, 'forbidden', `Vous ne pouvez pas attribuer le rôle « ${ROLES[req.body.role].label} ».`);
-    next.role = req.body.role;
-  }
-  if (req.body?.status !== undefined) {
-    if (!['active', 'suspended'].includes(req.body.status)) throw new HttpError(400, 'invalid_status', 'Statut : active ou suspended.');
-    next.status = req.body.status;
-  }
-  if (req.body?.full_name !== undefined) {
-    const n = String(req.body.full_name).trim();
-    if (n.length < 3) throw new HttpError(400, 'invalid_name', 'Nom complet requis.');
-    next.full_name = n;
-  }
-  await assertNotLastSuperAdmin(s, next);
-  const revoke = next.status !== s.status || next.role !== s.role;
-  await q.run('UPDATE staff SET role=?, status=?, full_name=?, sessions_valid_after = CASE WHEN ? THEN ? ELSE sessions_valid_after END WHERE id=?',
-    next.role, next.status, next.full_name, revoke, Date.now(), s.id);
-  await logAction(req, 'staff.update', s.id, { from: { role: s.role, status: s.status }, to: { role: next.role, status: next.status } });
-  res.json({ staff: serializeStaff(await findStaff(s.id)) });
-});
-
-backofficeRouter.post('/admin/staff/:id/reset-password', can('staff.manage'), async (req, res) => {
-  const s = await findStaff(req.params.id);
-  if (s.id === req.admin.id) throw new HttpError(400, 'self_edit', 'Changez votre mot de passe depuis votre profil.');
-  if (!canManageRole(req.admin.role, s.role)) throw new HttpError(403, 'forbidden', 'Ce membre a un rôle égal ou supérieur au vôtre.');
-  const password = temporaryPassword();
-  await q.run('UPDATE staff SET password_hash=?, must_change_password=TRUE, failed_logins=0, locked_until=NULL, sessions_valid_after=? WHERE id=?', await hashSecret(password), Date.now(), s.id);
-  await logAction(req, 'staff.reset_password', s.id);
-  sendInvite(s, password, req.admin.name);
-  res.json({ temporary_password: password });
 });
 
 // =====================================================================

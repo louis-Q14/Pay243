@@ -174,9 +174,9 @@ Client ──POST /v1/topups──▶ Pay243 ──collect()──▶ Opérateur
 
 Voir **`/docs`** pour le détail complet : `POST /v1/payments`, `GET /v1/payments/:id`, `POST /v1/payments/:id/refunds`, `POST /v1/payments/:id/cancel`, `GET /v1/balance`, `POST /v1/payouts`, `GET /v1/events`.
 
-### Back-office (`Authorization: Bearer <jeton de session de l'équipe ou clé de service>`)
+### Back-office (`Authorization: Bearer <clé ADMIN_KEYS>`)
 
-Session : `POST /v1/admin/auth/login` `{ email, password }` (envoie un code), puis `{ email, password, otp_code }` → `{ token }`. Chaque route vérifie la permission du rôle (403 `forbidden` sinon). Autres routes : `/v1/admin/me`, `/dashboard`, `/users[/:id][/suspend|/reactivate|/unlock-pin|/revoke-sessions|/kyc-level]`, `/transactions`, `/merchants[/:id/suspend|/reactivate|/revoke-keys]`, `/staff[/:id][/reset-password]`, `/roles`, `/settings`. Chaque consultation de dossier, ouverture d'image et décision est inscrite dans `admin_audit`.
+Chaque route vérifie la permission du rôle (403 `forbidden` sinon). Autres routes : `/v1/admin/me`, `/dashboard`, `/users[/:id][/suspend|/reactivate|/unlock-pin|/revoke-sessions|/kyc-level]`, `/transactions`, `/merchants[/:id/suspend|/reactivate|/revoke-keys]`, `/settings`. Chaque consultation de dossier, ouverture d'image et décision est inscrite dans `admin_audit`.
 
 | Méthode | Endpoint | Description |
 |---|---|---|
@@ -237,24 +237,20 @@ Le compte est activé quand un membre de l'équipe autorisé (super administrate
 
 ## Back-office (`/admin`)
 
-L'équipe Pay243 se connecte avec un **compte nominatif** : email, mot de passe, puis un **code envoyé par email à chaque connexion**. Un mot de passe provisoire (invitation, réinitialisation) doit être changé à la première connexion, avec 12 caractères minimum. Après 5 erreurs de mot de passe, le compte est verrouillé 15 minutes. Chaque action est inscrite au journal d'audit.
+On se connecte au back-office **uniquement avec une clé back-office** : il n'y a ni compte, ni mot de passe. Les clés sont définies dans la variable `ADMIN_KEYS="nom:clé[:rôle],…"` (24 caractères min. par clé, rôle par défaut `super_admin`). Donnez une clé par personne : son nom apparaît dans le journal d'audit, où chaque action est inscrite. Pour retirer un accès, enlevez sa clé de `ADMIN_KEYS` et redémarrez.
 
 | Rôle | Accès |
 |---|---|
-| **Super administrateur** | Tout : équipe (tous rôles), paramètres de la plateforme, toutes les opérations. Il reste toujours au moins un super administrateur actif. |
-| **Administrateur** | Toutes les opérations (suspension de comptes et de marchands, niveau KYC, KYC, rapprochement, journal). Gère les membres de rang inférieur uniquement. |
+| **Super administrateur** | Tout : paramètres de la plateforme et toutes les opérations. |
+| **Administrateur** | Toutes les opérations (suspension de comptes et de marchands, niveau KYC, KYC, rapprochement, journal), sauf les paramètres de la plateforme. |
 | **Conformité** | Vérification d'identité (consulter, valider, refuser), consultation des comptes, transactions et marchands. |
 | **Finance** | Rapprochement et cantonnement, transactions, marchands, lecture des paramètres. |
 | **Support** | Consultation des comptes et transactions, déblocage du PIN, déconnexion des sessions d'un utilisateur. |
 | **Auditeur** | Lecture seule de toute la plateforme, y compris le journal d'audit. |
 
-Rubriques : tableau de bord, utilisateurs (recherche, fiche, suspension, PIN, sessions, niveau KYC), transactions, marchands (suspension, révocation des clés), vérification d'identité, rapprochement, équipe, paramètres (taux de change, frais, plafonds par niveau, ouverture des inscriptions, appliqués à chaud) et journal d'audit.
+Rubriques : tableau de bord, utilisateurs (recherche, fiche, suspension, PIN, sessions, niveau KYC), transactions, marchands (suspension, révocation des clés), vérification d'identité, rapprochement, paramètres (taux de change, frais, plafonds par niveau, ouverture des inscriptions, appliqués à chaud) et journal d'audit.
 
-**Premier super administrateur** :
-- soit dans la console du service (Easypanel → web → Console) : `npm run admin:create -- --email vous@exemple.com --name "Prénom Nom"`. Le mot de passe provisoire s'affiche.
-- soit avec une clé de service `ADMIN_KEYS` : lien « Utiliser une clé de service » sur la page de connexion, puis **Équipe → Ajouter un membre**.
-
-`ADMIN_KEYS="nom:clé[:rôle]"` (rôle par défaut `super_admin`) reste disponible pour les scripts et l'accès de secours. En production, sans `ADMIN_KEYS`, aucune clé n'existe : seuls les comptes nominatifs donnent accès.
+**Créer une clé** : `openssl rand -base64 24`, puis ajoutez `nom:clé[:rôle]` à `ADMIN_KEYS` (Easypanel → web → Environment) et redéployez. En production, sans `ADMIN_KEYS`, le back-office est inaccessible (un avertissement s'affiche au démarrage). En sandbox, sans `ADMIN_KEYS`, une clé aléatoire est générée et affichée au démarrage.
 
 ## Espace marchand : sur demande, activé par l'équipe
 

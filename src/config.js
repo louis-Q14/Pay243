@@ -10,7 +10,7 @@ const databaseUrl = env.DATABASE_URL || null;
 const pgliteDir = env.PGLITE_DIR || './data/pglite';
 const DEV_KYC_KEY = crypto.createHash('sha256').update('kongowallet-dev-kyc-key') /* ancien nom conservé : clé des fichiers déjà chiffrés */.digest('hex');
 
-/** ADMIN_KEYS="nom:clé[:rôle],…" — clés de service du back-office (scripts, accès de secours). Rôle par défaut : super_admin. */
+/** ADMIN_KEYS="nom:clé[:rôle],…" — seul moyen d'accès au back-office (24 caractères min. par clé). Rôle par défaut : super_admin. */
 function parseAdminKeys(raw) {
   if (!raw) return null;
   return raw.split(',').map((s) => s.trim()).filter(Boolean).map((entry) => {
@@ -131,9 +131,9 @@ export const config = {
     tzOffsetMinutes: Number(env.RECON_TZ_OFFSET_MINUTES ?? 60), // journée comptable : heure de Kinshasa (UTC+1)
   },
 
-  // Clés de service du back-office. En sandbox, sans ADMIN_KEYS, une clé aléatoire est générée et affichée au démarrage.
+  // Clés du back-office : seul moyen d'y accéder. En sandbox, sans ADMIN_KEYS, une clé aléatoire est générée et affichée au démarrage.
   admin: {
-    // En production, sans ADMIN_KEYS : aucune clé de service, l'accès se fait par les comptes nominatifs de l'équipe.
+    // En production, sans ADMIN_KEYS : aucune clé, le back-office est inaccessible (avertissement au démarrage).
     keys: parseAdminKeys(env.ADMIN_KEYS)
       || ((env.PAY243_MODE || env.KONGO_MODE) === 'live' ? [] : [{ name: 'sandbox', key: `adm_${crypto.randomBytes(18).toString('base64url')}`, role: 'super_admin', generated: true }]),
   },
