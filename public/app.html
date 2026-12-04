@@ -436,8 +436,13 @@
    <div class="home">
     <div class="home-side">
     <!-- La pochette : les deux soldes dans un seul objet, filet de dorure et fil RDC au pied -->
+    <!-- Entreprise avec services : un wallet par service en plus du compte principal, chacun géré à part -->
+    <div class="w-switch hidden" id="w-switch">
+      <div class="w-list" role="group" aria-label="Choisir le wallet" id="w-list"></div>
+      <button type="button" class="link" id="w-move">Transférer entre mes wallets</button>
+    </div>
     <div class="plaque">
-      <div class="pl-top" aria-hidden="true"><span>Solde disponible</span><span>CDF · USD</span></div>
+      <div class="pl-top"><span id="pl-name">Solde disponible</span><span aria-hidden="true">CDF · USD</span></div>
       <div class="balance cdf"><small>Franc congolais</small><div class="amt" id="bal-CDF">—</div></div>
       <div class="balance usd"><small>Dollar US</small><div class="amt" id="bal-USD">—</div></div>
       <div class="pl-thread" aria-hidden="true"></div>
@@ -711,8 +716,41 @@ async function boot() {
     }
   } catch { logout(); }
 }
+// Wallet affiché : 'main' (compte principal) ou un service de l'entreprise. Chaque wallet a son solde,
+// son historique et ses opérations : rien ne passe de l'un à l'autre sans un transfert explicite.
+let ACCOUNT = 'main', ACCOUNT_NAME = 'Compte principal';
+try { ACCOUNT = localStorage.getItem('pay243_wallet') || 'main'; } catch {}
+const unitQs = (sep = '?') => (ACCOUNT !== 'main' ? `${sep}unit_id=${encodeURIComponent(ACCOUNT)}` : '');
+const withUnit = (body) => (ACCOUNT !== 'main' ? { ...body, unit_id: ACCOUNT } : body);
+/** Rappel, dans chaque fenêtre d'opération, du wallet concerné (entreprise avec services seulement). */
+const accNote = (verb) => (ACCOUNT !== 'main' || $('#w-list').children.length ? `<p class="acc-note">${verb} : <b>${esc(ACCOUNT_NAME)}</b></p>` : '');
+function setAccount(id) {
+  ACCOUNT = id || 'main';
+  try { ACCOUNT === 'main' ? localStorage.removeItem('pay243_wallet') : localStorage.setItem('pay243_wallet', ACCOUNT); } catch {}
+  return Promise.all([loadWallets(), loadHistory()]);
+}
+function renderSwitch(accounts) {
+  const box = $('#w-switch');
+  box.classList.toggle('hidden', !accounts.length);
+  $('#w-list').innerHTML = accounts.map((a) => `<button type="button" data-acc="${esc(a.id)}" aria-pressed="${a.id === ACCOUNT}">${esc(a.name)}</button>`).join('');
+  $$('#w-list [data-acc]').forEach((b) => b.onclick = () => { if (b.dataset.acc !== ACCOUNT) setAccount(b.dataset.acc).catch((e) => toast(e.message, true)); });
+}
+$('#w-move').onclick = async () => {
+  try { if (!UNITS) await loadUnits(); } catch {}
+  if (!UNITS) return toast('Services indisponibles pour le moment.', true);
+  openUnitMove(ACCOUNT);
+};
 async function loadWallets() {
-  const w = await api('GET', '/v1/wallets');
+  let w;
+  try { w = await api('GET', '/v1/wallets' + unitQs()); } catch (e) {
+    if (ACCOUNT === 'main') throw e;
+    ACCOUNT = 'main'; try { localStorage.removeItem('pay243_wallet'); } catch {} // service archivé : retour au compte principal
+    w = await api('GET', '/v1/wallets');
+    loadHistory().catch(() => {});
+  }
+  ACCOUNT = w.account?.id || 'main'; ACCOUNT_NAME = w.account?.name || 'Compte principal';
+  renderSwitch(w.accounts || []);
+  $('#pl-name').textContent = (w.accounts || []).length ? ACCOUNT_NAME : 'Solde disponible';
   PROTECTION = w.protection || null; // Protection des achats activée ou non (back-office)
   w.data.forEach((x) => {
     const el = $('#bal-' + x.currency), v = fmt(x.balance, x.currency);
@@ -821,6 +859,7 @@ const TXN_ICON = {
   withdrawal: ico('<path d="M17 7 7 17M15 17H7V9"/>'),
   conversion: ico('<path d="M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7"/>'),
   payout: ico('<path d="M12 4v13M6 11l6 6 6-6M5 20h14"/>'),
+  internal_transfer: ico('<path d="M4 8h13l-3-3M20 16H7l3 3"/>'),
 };
 const signOf = (x) => (x.direction === 'credit' ? '+' : x.direction === 'internal' ? '' : '−');
 const txnTitle = (x) => (TYPE_LABEL[x.type] || x.type) + (x.operator ? ' · ' + OPS[x.operator] : '') + (x.method === 'card' ? ' · Carte' : '') + (x.method === 'bank' ? ' · Virement bancaire' : '');
@@ -833,7 +872,11 @@ const transferPeer = (x) => {
 const shortWhen = (iso) => { try { return new Date(iso).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: ME?.timezone }); } catch { return when(iso); } };
 
 async function loadHistory() {
-  const t = await api('GET', '/v1/transactions?limit=30');
+  let t;
+  try { t = await api('GET', '/v1/transactions?limit=30' + unitQs('&')); } catch (e) {
+    if (ACCOUNT !== 'main') return; // service archivé : loadWallets revient au compte principal et recharge l'historique
+    throw e;
+  }
   HIST = new Map(t.data.map((x) => [x.id, x]));
   // Le carnet : un intitulé de jour (« Aujourd'hui », « Hier », sinon la date) avant chaque nouveau jour
   const dayKey = (iso) => { try { return new Date(iso).toLocaleDateString('fr-CA', { timeZone: ME?.timezone }); } catch { return String(iso).slice(0, 10); } };
@@ -1121,7 +1164,7 @@ async function pollTxn(id) {
 const ACTIONS = {
   topup() {
     const def = detectOp(ME.phone);
-    openModal(`<h3>Recharger mon wallet</h3><p class="muted">Par Mobile Money ou par carte enregistrée.</p>
+    openModal(`<h3>Recharger mon wallet</h3><p class="muted">Par Mobile Money ou par carte enregistrée.</p>${accNote('Wallet crédité')}
       <form><label>Moyen</label><select name="method" id="tm"><option value="mobile_money">Mobile Money</option><option value="card" ${CARDS.length ? '' : 'disabled'}>Carte enregistrée${CARDS.length ? '' : ' (aucune)'}</option></select>
       <div id="mm">${opPicker(def)}<label>Numéro Mobile Money</label><input name="phone" value="${ME.phone || ''}" placeholder="0812345678" inputmode="tel" id="tp"></div>
       <div id="cc" class="hidden"><label>Carte</label><input type="hidden" name="card_id" id="tc">
@@ -1131,7 +1174,7 @@ const ACTIONS = {
         if (d.method === 'mobile_money') Object.assign(body, { phone: d.phone, operator: d.operator });
         else if (!d.card_id) throw new Error('Choisissez une carte valide.');
         else body.card_id = d.card_id;
-        const t = await api('POST', '/v1/topups', body, { 'Idempotency-Key': crypto.randomUUID() });
+        const t = await api('POST', '/v1/topups', withUnit(body), { 'Idempotency-Key': crypto.randomUUID() });
         closeModal(); loadHistory();
         if (t.status === 'pending') { toast(t.next_action?.message || 'Confirmez sur votre téléphone'); pollTxn(t.id); } else { toast('Recharge réussie'); loadWallets(); }
       });
@@ -1142,10 +1185,10 @@ const ACTIONS = {
     $('#tp').oninput = (e) => { const op = detectOp(e.target.value); if (op) $(`input[name=operator][value=${op}]`).checked = true; };
   },
   send() {
-    openModal(`<h3>Envoyer de l'argent</h3><p class="muted">Vers un autre utilisateur Pay243, instantané et gratuit.</p>
+    openModal(`<h3>Envoyer de l'argent</h3><p class="muted">Vers un autre utilisateur Pay243, instantané et gratuit.</p>${accNote('Wallet débité')}
       <form><label>@identifiant, email ou numéro du destinataire</label><input name="to" placeholder="@grace.mbuyi, ami@exemple.com ou 0812345678" required autocomplete="off" autocapitalize="none">${amountInput}${curSelect}
       <label>Motif (facultatif)</label><input name="note">${pinInput}<button class="full">Envoyer</button></form>`, async (d) => {
-        await api('POST', '/v1/transfers', { ...d, amount: toMinor(d.amount) }, { 'Idempotency-Key': crypto.randomUUID() });
+        await api('POST', '/v1/transfers', withUnit({ ...d, amount: toMinor(d.amount) }), { 'Idempotency-Key': crypto.randomUUID() });
         closeModal(); toast('Transfert effectué'); loadWallets(); loadHistory();
       });
   },
@@ -1154,7 +1197,7 @@ const ACTIONS = {
     let banks = [];
     try { banks = (await api('GET', '/v1/me/bank-accounts')).data; } catch { banks = []; }
     const bankOpts = banks.map((b) => `<option value="${esc(b.id)}">${esc(b.bank_name)} · ${esc(b.currency)} · ${esc(b.account_number)}</option>`).join('');
-    openModal(`<h3>Retirer</h3><p class="muted">Frais : 1 %. Vers Mobile Money (instantané) ou vers votre compte bancaire (virement sous 1 à 3 jours ouvrés).</p>
+    openModal(`<h3>Retirer</h3><p class="muted">Frais : 1 %. Vers Mobile Money (instantané) ou vers votre compte bancaire (virement sous 1 à 3 jours ouvrés).</p>${accNote('Wallet débité')}
       <form><label>Vers</label><select name="method" id="wm"><option value="mobile_money">Mobile Money</option><option value="bank" ${banks.length ? '' : 'disabled'}>Compte bancaire${banks.length ? '' : ' (aucun enregistré)'}</option></select>
       <div id="wmm">${opPicker(detectOp(ME.phone))}<label>Numéro bénéficiaire</label><input name="phone" value="${ME.phone || ''}" placeholder="0812345678" inputmode="tel" required id="wp"></div>
       <div id="wbk" class="hidden"><label>Compte bancaire</label><select name="bank_account_id">${bankOpts}</select>
@@ -1162,11 +1205,11 @@ const ACTIONS = {
       ${!banks.length ? '<p class="muted" style="font-size:13px;margin:6px 0 0">Pour retirer vers votre banque, <a href="/settings#paiements">enregistrez d\'abord votre compte bancaire</a>.</p>' : ''}
       ${amountInput}<div id="wcur">${curSelect}</div>${pinInput}<button class="full">Retirer</button></form>`, async (d) => {
         if (d.method === 'bank') {
-          await api('POST', '/v1/withdrawals', { method: 'bank', bank_account_id: d.bank_account_id, amount: toMinor(d.amount), pin: d.pin }, { 'Idempotency-Key': crypto.randomUUID() });
+          await api('POST', '/v1/withdrawals', withUnit({ method: 'bank', bank_account_id: d.bank_account_id, amount: toMinor(d.amount), pin: d.pin }), { 'Idempotency-Key': crypto.randomUUID() });
           closeModal(); toast('Demande de virement enregistrée : 1 à 3 jours ouvrés. Vous serez prévenu par email.'); loadWallets(); loadHistory();
           return;
         }
-        const t = await api('POST', '/v1/withdrawals', { phone: d.phone, operator: d.operator, currency: d.currency, pin: d.pin, amount: toMinor(d.amount) }, { 'Idempotency-Key': crypto.randomUUID() });
+        const t = await api('POST', '/v1/withdrawals', withUnit({ phone: d.phone, operator: d.operator, currency: d.currency, pin: d.pin, amount: toMinor(d.amount) }), { 'Idempotency-Key': crypto.randomUUID() });
         closeModal(); toast('Retrait en cours de traitement…'); loadWallets(); loadHistory(); pollTxn(t.id);
       });
     $('#wm').onchange = (e) => {
@@ -1177,10 +1220,10 @@ const ACTIONS = {
     $('#wp').oninput = (e) => { const op = detectOp(e.target.value); if (op) $(`input[name=operator][value=${op}]`).checked = true; };
   },
   convert() {
-    openModal(`<h3>Convertir CDF ⇄ USD</h3><p class="muted">Taux indicatif : 1 $ = ${FX.usd_to_cdf.toLocaleString('fr-FR')} FC (marge ${FX.spread_percent} %).</p>
+    openModal(`<h3>Convertir CDF ⇄ USD</h3><p class="muted">Taux indicatif : 1 $ = ${FX.usd_to_cdf.toLocaleString('fr-FR')} FC (marge ${FX.spread_percent} %).</p>${accNote('Wallet')}
       <form><label>De</label><select name="from_currency"><option>USD</option><option>CDF</option></select>
       <label>Vers</label><select name="to_currency"><option>CDF</option><option>USD</option></select>${amountInput}${pinInput}<button class="full">Convertir</button></form>`, async (d) => {
-        const t = await api('POST', '/v1/conversions', { ...d, amount: toMinor(d.amount) }, { 'Idempotency-Key': crypto.randomUUID() });
+        const t = await api('POST', '/v1/conversions', withUnit({ ...d, amount: toMinor(d.amount) }), { 'Idempotency-Key': crypto.randomUUID() });
         closeModal(); toast(`Vous avez reçu ${fmt(t.metadata.to_amount, t.metadata.to_currency)}`); loadWallets(); loadHistory();
       });
   },
@@ -1421,6 +1464,9 @@ async function loadUnits() {
   $$('.unit-pick').forEach((x) => x.classList.toggle('hidden', n === 0));
   $$('[data-unit-rename]').forEach((b) => b.onclick = () => renameUnit(UNITS.data.find((u) => u.id === b.dataset.unitRename)));
   $$('[data-unit-archive]').forEach((b) => b.onclick = () => archiveUnit(UNITS.data.find((u) => u.id === b.dataset.unitArchive)));
+  // Le choix de wallets de l'onglet Wallet suit les services créés, renommés ou archivés
+  const names = [UNITS.main, ...UNITS.data].map((u) => u.id + u.name).join('|');
+  if (names !== loadUnits.last) { loadUnits.last = names; loadWallets().catch(() => {}); }
 }
 $('#f-unit').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => {
   const u = await api('POST', '/v1/merchants/me/units', { name: e.target.name.value });

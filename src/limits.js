@@ -31,7 +31,7 @@ export async function checkOutgoing(user, currency, amount) {
        JOIN wallets w ON w.id = t.from_wallet
       WHERE t.status IN ('pending','succeeded') AND t.created_at >= ?
         AND ((w.owner_type='user' AND w.owner_id=? AND t.type IN ('transfer','payment','withdrawal'))
-          OR (w.owner_type='merchant' AND t.metadata LIKE ?))`,
+          OR (w.owner_type IN ('merchant','unit') AND t.metadata LIKE ?))`,
     since, user.id, `%"initiated_by":"${user.id}"%`,
   );
   const spent = rows.reduce((s, r) => s + toUsdMinor(r.amount, r.currency), 0);

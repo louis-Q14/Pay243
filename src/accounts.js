@@ -2,15 +2,53 @@
 // Une entreprise n'a qu'un compte : celui de son espace marchand.
 import { q, tx } from './db.js';
 import { createTxn, getWallet, move } from './ledger.js';
+import { HttpError } from './util.js';
 
-/** Le wallet du compte dans une devise. */
-export async function accountWallet(user, currency) {
+/**
+ * Wallet choisi par un compte entreprise : null (compte principal) ou un de ses services actifs.
+ * Chaque service a son propre wallet, géré indépendamment du compte principal.
+ */
+export async function accountUnit(user, raw) {
+  if (raw == null || raw === '' || raw === 'main') return null;
+  const u = user.account_type === 'business'
+    ? await q.get(`SELECT u.* FROM merchant_units u JOIN merchants m ON m.id = u.merchant_id
+                    WHERE u.id=? AND m.owner_user_id=?`, String(raw), user.id)
+    : null;
+  if (!u) throw new HttpError(404, 'unit_not_found', 'Service introuvable.');
+  if (u.archived_at) throw new HttpError(409, 'unit_archived', `Le service « ${u.name} » est archivé.`);
+  return u;
+}
+
+/** Wallets proposés à un compte entreprise : le compte principal puis ses services actifs (vide sans service). */
+export async function accountChoices(user) {
+  if (user.account_type !== 'business') return [];
+  const rows = await q.all(`SELECT u.id, u.name FROM merchant_units u JOIN merchants m ON m.id = u.merchant_id
+                             WHERE m.owner_user_id=? AND u.archived_at IS NULL ORDER BY u.created_at`, user.id);
+  return rows.length ? [{ id: 'main', name: 'Compte principal' }, ...rows.map((u) => ({ id: u.id, name: u.name }))] : [];
+}
+
+/** Le wallet du compte dans une devise (ou celui d'un service de l'entreprise, voir accountUnit). */
+export async function accountWallet(user, currency, unit = null) {
+  if (unit) return getWallet('unit', unit.id, currency);
   const m = user.account_type === 'business' ? await q.get('SELECT id FROM merchants WHERE owner_user_id=?', user.id) : null;
   return m ? getWallet('merchant', m.id, currency) : getWallet('user', user.id, currency);
 }
 
-/** Les wallets dont l'historique est celui du compte : pour une entreprise, ceux de son espace marchand et ses anciens wallets personnels. */
-export async function accountWalletIds(user) {
+/** Tous les wallets du compte, services compris (accès au détail d'une opération). */
+export async function allAccountWalletIds(user) {
+  const units = user.account_type === 'business'
+    ? await q.all(`SELECT w.id FROM wallets w JOIN merchant_units u ON u.id = w.owner_id JOIN merchants m ON m.id = u.merchant_id
+                    WHERE w.owner_type='unit' AND m.owner_user_id=?`, user.id)
+    : [];
+  return [...(await accountWalletIds(user)), ...units.map((w) => w.id)];
+}
+
+/**
+ * Les wallets dont l'historique est celui du compte : pour une entreprise, ceux de son espace marchand et ses anciens wallets personnels.
+ * Pour un service : ses seuls wallets.
+ */
+export async function accountWalletIds(user, unit = null) {
+  if (unit) return (await q.all("SELECT id FROM wallets WHERE owner_type='unit' AND owner_id=?", unit.id)).map((w) => w.id);
   const rows = user.account_type === 'business'
     ? await q.all("SELECT id FROM wallets WHERE (owner_type='user' AND owner_id=?) OR (owner_type='merchant' AND owner_id IN (SELECT id FROM merchants WHERE owner_user_id=?))", user.id, user.id)
     : await q.all("SELECT id FROM wallets WHERE owner_type='user' AND owner_id=?", user.id);

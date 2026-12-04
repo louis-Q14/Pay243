@@ -10,14 +10,14 @@ import { HttpError, percentFee } from '../util.js';
 import { assertWithdrawal, purposeOf } from './paymentSplit.js';
 
 /** Demande de retrait bancaire d'un utilisateur (PIN déjà vérifié). La devise est celle du compte bancaire. */
-export async function startBankWithdrawal(user, { bankAccountId, amount, purpose: rawPurpose }) {
+export async function startBankWithdrawal(user, { bankAccountId, amount, purpose: rawPurpose, unit = null }) {
   const bank = await q.get('SELECT * FROM bank_accounts WHERE id=? AND user_id=?', String(bankAccountId || ''), user.id);
   if (!bank) throw new HttpError(404, 'bank_account_not_found', 'Compte bancaire introuvable. Enregistrez-le dans Paramètres > Paiements.');
   const currency = bank.currency;
   const fee = percentFee(amount, config.fees.withdrawalPercent);
-  const wallet = await accountWallet(user, currency);
-  // Compte d'une entreprise : un versement de son espace marchand (argent des vendeurs réservé).
-  const merchantId = wallet.owner_type === 'merchant' ? wallet.owner_id : undefined;
+  const wallet = await accountWallet(user, currency, unit);
+  // Compte d'une entreprise : un versement de son espace marchand (argent des vendeurs réservé, sauf depuis un service).
+  const merchantId = unit ? unit.merchant_id : wallet.owner_type === 'merchant' ? wallet.owner_id : undefined;
   const purpose = purposeOf(rawPurpose);
   const pending = await systemWallet('payout_pending', currency);
   const fees = fee ? await systemWallet('fees', currency) : null;
@@ -27,14 +27,14 @@ export async function startBankWithdrawal(user, { bankAccountId, amount, purpose
     await checkOutgoing(user, currency, amount);
     const w = await lockWallet(wallet.id);
     if (w.balance < amount + fee) throw new HttpError(402, 'insufficient_funds', `Solde insuffisant : ${amount + fee} requis (dont ${fee} de frais).`);
-    const split = merchantId && (await assertWithdrawal(merchantId, currency, amount + fee, purpose, Number(w.balance))).has_split;
+    const split = merchantId && !unit && (await assertWithdrawal(merchantId, currency, amount + fee, purpose, Number(w.balance))).has_split;
     const t = await createTxn({
       type: merchantId ? 'payout' : 'withdrawal', status: 'pending', amount, fee, currency, method: 'bank', provider: 'bank',
       from_wallet: wallet.id, to_wallet: pending.id, merchant_id: merchantId,
       description: `Retrait vers ${bank.bank_name} •••• ${last4}`,
       metadata: {
         bank_account_id: bank.id, bank_name: bank.bank_name, holder_name: bank.holder_name, account_last4: last4,
-        ...(merchantId ? { initiated_by: user.id } : {}), ...(split ? { purpose } : {}),
+        ...(merchantId ? { initiated_by: user.id } : {}), ...(unit ? { from_unit: unit.id } : {}), ...(split ? { purpose } : {}),
       },
     });
     await move(t.id, wallet.id, pending.id, amount);

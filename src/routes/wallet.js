@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { requireActivated, requireUser, verifyPin } from '../auth.js';
 import { config } from '../config.js';
 import { q, tx } from '../db.js';
-import { accountWallet, accountWalletIds } from '../accounts.js';
+import { accountChoices, accountUnit, accountWallet, accountWalletIds, allAccountWalletIds } from '../accounts.js';
 import { createTxn, getTxn, getWallet, lockWallet, move, serializeTxn, systemWallet, updateTxn } from '../ledger.js';
 import { checkIncoming, checkOutgoing, lockUsers } from '../limits.js';
 import { idempotent, rateLimit } from '../middleware.js';
@@ -40,17 +40,31 @@ function mobileNumber(phone, user) {
 
 walletRouter.get('/operators', (_req, res) => res.json({ data: listOperators().map(({ id, label }) => ({ id, label })) }));
 
+/**
+ * Compte entreprise avec services : chaque service a son propre wallet, choisi par unit_id
+ * (query ou corps de la requête ; absent ou 'main' = compte principal). L'argent de chaque wallet est géré à part.
+ */
+const unitOf = (req) => accountUnit(req.user, req.body?.unit_id ?? req.query?.unit_id);
+/** Envoi ou retrait depuis le compte d'une entreprise : un versement de son espace marchand. */
+const payoutMeta = (req, unit, purpose, split) => ({ initiated_by: req.user.id, ...(unit ? { from_unit: unit.id } : {}), ...(split ? { purpose } : {}) });
+
 walletRouter.get('/wallets', async (req, res) => {
+  const unit = await unitOf(req);
   const data = [];
   for (const c of config.currencies) {
-    const w = await accountWallet(req.user, c);
+    const w = await accountWallet(req.user, c, unit);
     data.push({ id: w.id, object: 'wallet', currency: c, balance: w.balance });
   }
-  res.json({ data, fx: { usd_to_cdf: config.fx.usdToCdf, spread_percent: config.fx.spreadPercent }, protection: { enabled: config.fees.protectionEnabled !== false, percent: config.fees.protectionPercent } });
+  const accounts = await accountChoices(req.user);
+  res.json({
+    data, account: { id: unit?.id || 'main', name: unit?.name || 'Compte principal' }, accounts,
+    fx: { usd_to_cdf: config.fx.usdToCdf, spread_percent: config.fx.spreadPercent }, protection: { enabled: config.fees.protectionEnabled !== false, percent: config.fees.protectionPercent },
+  });
 });
 
 walletRouter.get('/transactions', async (req, res) => {
-  const ids = await accountWalletIds(req.user);
+  const ids = await accountWalletIds(req.user, await unitOf(req));
+  if (!ids.length) return res.json({ data: [] }); // service sans aucune opération
   const limit = Math.min(Number(req.query.limit) || 30, 100);
   const marks = ids.map(() => '?').join(',');
   const rows = await q.all(
@@ -61,7 +75,7 @@ walletRouter.get('/transactions', async (req, res) => {
 });
 
 walletRouter.get('/transactions/:id', async (req, res) => {
-  const ids = await accountWalletIds(req.user);
+  const ids = await allAccountWalletIds(req.user);
   let t = await getTxn(req.params.id);
   if (!t || (!ids.includes(t.from_wallet) && !ids.includes(t.to_wallet))) throw new HttpError(404, 'not_found', 'Transaction introuvable.');
   t = await refreshPending(t);
@@ -73,13 +87,14 @@ walletRouter.post('/topups', idem, async (req, res) => {
   const { method = 'mobile_money', phone, operator, card_id } = req.body || {};
   const amount = assertAmount(req.body?.amount);
   const currency = assertCurrency(req.body?.currency);
+  const unit = await unitOf(req);
   await checkIncoming(req.user, currency, amount);
-  const wallet = await accountWallet(req.user, currency);
+  const wallet = await accountWallet(req.user, currency, unit);
 
   if (method === 'mobile_money') {
     const txn = await startCollection({
       type: 'topup', phone: mobileNumber(phone, req.user), operator, amount, currency, toWalletId: wallet.id,
-      description: 'Recharge wallet Pay243',
+      description: unit ? `Recharge du service ${unit.name}` : 'Recharge wallet Pay243',
     });
     return res.status(202).json({
       ...serializeTxn(txn, [wallet.id]),
@@ -130,23 +145,27 @@ walletRouter.post('/transfers', idem, async (req, res) => {
   }
   if (target.id === req.user.id) throw new HttpError(400, 'self_transfer', 'Impossible de vous envoyer de l\'argent à vous-même.');
   if (!target.activated_at) throw new HttpError(403, 'recipient_not_verified', "Ce destinataire n'a pas encore activé son compte Pay243 : il doit d'abord faire vérifier son identité.");
+  const unit = await unitOf(req);
   await verifyPin(req.user, pin);
   await assertNoRecentSimSwap(req.user, 'transfer');
-  const from = await accountWallet(req.user, currency);
+  const from = await accountWallet(req.user, currency, unit);
   const to = await accountWallet(target, currency);
   // Envoi depuis le compte d'une entreprise : un versement de son espace marchand (suivi des sorties, argent des vendeurs réservé).
-  const merchantId = from.owner_type === 'merchant' ? from.owner_id : undefined;
+  // Depuis un service : son propre solde (il n'encaisse jamais l'argent de vendeurs).
+  const merchantId = unit ? unit.merchant_id : from.owner_type === 'merchant' ? from.owner_id : undefined;
   const purpose = purposeOf(req.body?.purpose);
   const txn = await tx(async () => {
     // Plafonds contrôlés sous verrou : deux transferts simultanés ne peuvent pas les contourner.
     await lockUsers(req.user.id, target.id);
     await checkOutgoing(req.user, currency, amount);
     await checkIncoming(target, currency, amount);
-    const split = merchantId && (await assertWithdrawal(merchantId, currency, amount, purpose, Number((await lockWallet(from.id)).balance))).has_split;
+    const fw = await lockWallet(from.id);
+    if (unit && Number(fw.balance) < amount) throw new HttpError(402, 'insufficient_funds', `Solde ${currency} insuffisant sur le service « ${unit.name} ».`);
+    const split = merchantId && !unit && (await assertWithdrawal(merchantId, currency, amount, purpose, Number(fw.balance))).has_split;
     const t = await createTxn({
       type: merchantId ? 'payout' : 'transfer', status: 'succeeded', amount, currency, method: 'wallet', from_wallet: from.id, to_wallet: to.id, merchant_id: merchantId,
       description: note ? String(note).slice(0, 140) : 'Transfert Pay243',
-      metadata: { counterparty: `${req.user.full_name} → ${target.full_name}`, from: req.user.email || req.user.phone, to: target.email || target.phone, ...(merchantId ? { initiated_by: req.user.id } : {}), ...(split ? { purpose } : {}) },
+      metadata: { counterparty: `${unit ? `${req.user.full_name} (${unit.name})` : req.user.full_name} → ${target.full_name}`, from: req.user.email || req.user.phone, to: target.email || target.phone, ...(merchantId ? payoutMeta(req, unit, purpose, split) : {}) },
     });
     await move(t.id, from.id, to.id, amount);
     return t;
@@ -166,25 +185,28 @@ walletRouter.post('/withdrawals', idem, async (req, res) => {
   const { phone, operator, pin } = req.body || {};
   const amount = assertAmount(req.body?.amount);
   // Vers un compte bancaire enregistré : virement fait par l'équipe Finance (devise du compte).
+  const unit = await unitOf(req);
   if (req.body?.method === 'bank') {
     await verifyPin(req.user, pin);
     await assertNoRecentSimSwap(req.user, 'withdrawal');
-    const txn = await startBankWithdrawal(req.user, { bankAccountId: req.body.bank_account_id, amount, purpose: req.body.purpose });
+    const txn = await startBankWithdrawal(req.user, { bankAccountId: req.body.bank_account_id, amount, purpose: req.body.purpose, unit });
     return res.status(202).json(serializeTxn(txn, [txn.from_wallet]));
   }
   const currency = assertCurrency(req.body?.currency);
   await verifyPin(req.user, pin);
   await assertNoRecentSimSwap(req.user, 'withdrawal');
   const fee = percentFee(amount, config.fees.withdrawalPercent);
-  const wallet = await accountWallet(req.user, currency);
+  const wallet = await accountWallet(req.user, currency, unit);
   // Retrait depuis le compte d'une entreprise : un versement de son espace marchand (argent des vendeurs réservé).
-  const merchantId = wallet.owner_type === 'merchant' ? wallet.owner_id : undefined;
+  // Depuis un service : son propre solde seulement.
+  const merchantId = unit ? unit.merchant_id : wallet.owner_type === 'merchant' ? wallet.owner_id : undefined;
+  const reserved = merchantId && !unit; // seul le compte principal peut détenir l'argent des vendeurs
   const purpose = purposeOf(req.body?.purpose);
-  const split = merchantId && (await assertWithdrawal(merchantId, currency, amount + fee, purpose, Number(wallet.balance))).has_split;
+  const split = reserved && (await assertWithdrawal(merchantId, currency, amount + fee, purpose, Number(wallet.balance))).has_split;
   const txn = await startPayout({
     type: merchantId ? 'payout' : 'withdrawal', fromWalletId: wallet.id, phone: mobileNumber(phone, req.user), operator,
-    amount, fee, currency, merchantId, description: 'Retrait Pay243',
-    metadata: merchantId ? { initiated_by: req.user.id, ...(split ? { purpose } : {}) } : undefined,
+    amount, fee, currency, merchantId, description: unit ? `Retrait du service ${unit.name}` : 'Retrait Pay243',
+    metadata: merchantId ? payoutMeta(req, unit, purpose, split) : undefined,
     guard: async () => {
       await lockUsers(req.user.id);
       await checkOutgoing(req.user, currency, amount);
@@ -192,7 +214,7 @@ walletRouter.post('/withdrawals', idem, async (req, res) => {
       if (w.balance < amount + fee) {
         throw new HttpError(402, 'insufficient_funds', `Solde insuffisant : ${amount + fee} requis (dont ${fee} de frais).`);
       }
-      if (merchantId) await assertWithdrawal(merchantId, currency, amount + fee, purpose, Number(w.balance));
+      if (reserved) await assertWithdrawal(merchantId, currency, amount + fee, purpose, Number(w.balance));
     },
   });
   res.status(202).json(serializeTxn(txn, [wallet.id]));
@@ -205,13 +227,14 @@ walletRouter.post('/conversions', idem, async (req, res) => {
   const to = assertCurrency(req.body?.to_currency);
   if (from === to) throw new HttpError(400, 'same_currency', 'Choisissez deux devises différentes.');
   const amount = assertAmount(req.body?.amount);
+  const unit = await unitOf(req);
   await verifyPin(req.user, pin);
   const rate = config.fx.usdToCdf;
   const spread = 1 - config.fx.spreadPercent / 100;
   const converted = Math.floor((from === 'USD' ? amount * rate : amount / rate) * spread);
   if (converted <= 0) throw new HttpError(400, 'amount_too_small', 'Montant trop faible pour être converti.');
-  const src = await accountWallet(req.user, from);
-  const dst = await accountWallet(req.user, to);
+  const src = await accountWallet(req.user, from, unit);
+  const dst = await accountWallet(req.user, to, unit); // un service convertit dans son propre wallet
   const poolFrom = await systemWallet('fx_pool', from);
   const poolTo = await systemWallet('fx_pool', to);
   const txn = await tx(async () => {
@@ -219,7 +242,7 @@ walletRouter.post('/conversions', idem, async (req, res) => {
     if (src.owner_type === 'merchant') await assertWithdrawal(src.owner_id, from, amount, 'platform_revenue', Number((await lockWallet(src.id)).balance));
     const t = await createTxn({
       type: 'conversion', status: 'succeeded', amount, currency: from, method: 'wallet', from_wallet: src.id, to_wallet: dst.id,
-      description: `Conversion ${from} → ${to}`, metadata: { to_currency: to, to_amount: converted, rate, spread_percent: config.fx.spreadPercent },
+      description: `Conversion ${from} → ${to}${unit ? ` · ${unit.name}` : ''}`, metadata: { to_currency: to, to_amount: converted, rate, spread_percent: config.fx.spreadPercent, ...(unit ? { unit: unit.id } : {}) },
     });
     await move(t.id, src.id, poolFrom.id, amount);
     await move(t.id, poolTo.id, dst.id, converted);
