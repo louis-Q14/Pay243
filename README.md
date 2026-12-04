@@ -270,6 +270,15 @@ L'espace marchand (liens de paiement, clés API, webhooks, encaissements) est r�
 
 Tant que l'espace n'est pas activé : pas d'onglet « Espace marchand » dans l'app, pas de clé API ni de lien de paiement (`403 merchant_not_enabled`), et l'API refuse les clés existantes. Les ventes déjà encaissées restent toujours versables sur le wallet du titulaire. À la migration, les marchands qui avaient déjà encaissé des paiements ont gardé leur accès.
 
+### Services (sous-comptes) d'une entreprise
+
+Une entreprise peut ouvrir jusqu'à **20 services** (Ventes, Livraison, Atelier…), depuis l'onglet « Espace marchand » de l'app. Chaque service a **son propre solde** (USD et CDF), ses **clés API** et ses **liens de paiement** : un paiement rattaché à un service crédite ce service, les autres vont au **compte principal**. Seul le titulaire du compte entreprise gère les services.
+
+- `GET/POST /v1/merchants/me/units`, `PATCH` (renommer) et `DELETE /v1/merchants/me/units/:id` (archiver un service vide : ses clés sont révoquées, ses liens non payés annulés).
+- `POST /v1/merchants/me/units/transfers` `{ from, to, amount, currency, pin }` : transfert instantané et sans frais (`from`/`to` = `main` ou l'identifiant d'un service).
+- Lien de paiement ou clé API d'un service : champ `unit_id`. Une clé de service ne voit que les paiements, le solde (`GET /v1/balance`) et les versements de son service ; une clé du compte principal peut aussi passer `unit_id` à `POST /v1/payments`.
+- La répartition vendeurs (`breakdown`) reste réservée au compte principal. Un remboursement ou un litige débite le service qui a encaissé. Le compte ne peut pas être fermé tant qu'un service a un solde.
+
 ## Centre d'aide et support (`/aide`, `/messages` et back-office)
 
 La page **/aide** (menu « Aide » du site, de l'app et des paramètres) réunit les articles d'aide, avec recherche et filtres par sujet, et donne accès au **centre de messages**. Le centre de messages a sa propre page, **/messages**, au style du back-office : la liste des demandes à gauche, la conversation ouverte à droite (une colonne à la fois sur téléphone). Un article qui n'a pas répondu à la question ouvre une demande préremplie (`/messages?new=1&cat=…&subject=…`), et les emails du support mènent directement à la demande (`/messages?t=…`). Les utilisateurs écrivent au support depuis cette page, même avant l'activation de leur compte. Une demande close ou résolue reste lisible mais n'accepte plus de message (`409 ticket_closed`) : l'utilisateur ouvre une nouvelle demande, et seule l'équipe peut la rouvrir ; l'app affiche sur le lien « Aide » une pastille des réponses non lues, qui mène alors au centre de messages.

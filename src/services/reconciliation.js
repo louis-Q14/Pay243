@@ -305,7 +305,7 @@ export async function safeguardingReport(trust = {}) {
     const sum = async (owner) => (await q.get('SELECT COALESCE(SUM(balance),0) AS s FROM wallets WHERE owner_type=? AND currency=?', owner, currency)).s;
     const sys = Object.fromEntries((await q.all("SELECT owner_id, balance FROM wallets WHERE owner_type='system' AND currency=?", currency)).map((w) => [w.owner_id, w.balance]));
     const users = await sum('user');
-    const merchants = await sum('merchant');
+    const merchants = Number(await sum('merchant')) + Number(await sum('unit')); // compte principal + services (sous-comptes)
     const inFlight = sys.payout_pending || 0;
     const outstanding = users + merchants + inFlight;
     const floats = Object.fromEntries(Object.entries(sys).filter(([k]) => k.startsWith('float_')).map(([k, v]) => [k.slice(6), -v]));

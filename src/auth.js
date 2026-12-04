@@ -150,6 +150,12 @@ export async function requireMerchantKey(req, _res, next) {
   if (owner?.status !== 'active') throw new HttpError(403, 'merchant_suspended', 'Compte marchand inactif. Contactez le support Pay243.');
   if (!owner.activated_at) throw new HttpError(403, 'account_not_verified', "Le compte de ce marchand n'est pas encore activé : son identité doit d'abord être vérifiée par Pay243.");
   req.livemode = row.mode === 'live';
+  // Clé d'un service (sous-compte) : ses paiements, son solde et ses versements uniquement.
+  req.unit = null;
+  if (row.unit_id) {
+    req.unit = await q.get('SELECT * FROM merchant_units WHERE id=? AND merchant_id=?', row.unit_id, row.merchant_id);
+    if (!req.unit || req.unit.archived_at) throw new HttpError(401, 'invalid_api_key', 'Clé API invalide ou révoquée : son service est archivé.');
+  }
   next();
 }
 

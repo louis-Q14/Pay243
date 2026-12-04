@@ -48,6 +48,7 @@ export function monitoringPayment(p) {
   return {
     ...base,
     payer: { ...(base.payer || {}), name: payerName(p) },
+    unit: p.unit_id ? { id: p.unit_id, name: p.unit_name || null } : null, // service (sous-compte) qui a reçu l'argent
     net: paid ? Number(p.amount) - Number(p.fee) : null,
     net_after_refunds: paid ? Number(p.amount) - Number(p.fee) - Number(p.refunded_amount) : null,
   };
@@ -68,6 +69,9 @@ function paymentFilters(merchantId, query) {
   if (currency) where.push('p.currency = ?'), args.push(currency);
   const method = inList(query.method, METHODS);
   if (method) where.push('p.method = ?'), args.push(method);
+  // Service (sous-compte) : 'main' = compte principal, sinon l'identifiant du service.
+  if (query.unit === 'main') where.push('p.unit_id IS NULL');
+  else if (query.unit) where.push('p.unit_id = ?'), args.push(String(query.unit).slice(0, 60));
   const s = String(query.q || '').trim().slice(0, 100);
   if (s) {
     const like = `%${escapeLike(s)}%`;
@@ -78,12 +82,12 @@ function paymentFilters(merchantId, query) {
   return { sql: where.join(' AND '), args };
 }
 
-const PAYMENT_FROM = 'FROM payments p LEFT JOIN users u ON u.id = p.customer_user_id';
+const PAYMENT_FROM = 'FROM payments p LEFT JOIN users u ON u.id = p.customer_user_id LEFT JOIN merchant_units mu ON mu.id = p.unit_id';
 
 export async function searchPayments(merchantId, query, { max = 100 } = {}) {
   const { sql, args } = paymentFilters(merchantId, query);
   const { limit, offset } = pageOf(query, max);
-  const rows = await q.all(`SELECT p.*, u.full_name AS payer_name ${PAYMENT_FROM} WHERE ${sql}
+  const rows = await q.all(`SELECT p.*, u.full_name AS payer_name, mu.name AS unit_name ${PAYMENT_FROM} WHERE ${sql}
                             ORDER BY COALESCE(p.paid_at, p.created_at) DESC, p.id DESC LIMIT ? OFFSET ?`, ...args, limit, offset);
   const totals = await q.all(`SELECT p.currency, COUNT(*)::int AS n,
                                 COALESCE(SUM(CASE WHEN p.status IN ('succeeded','partially_refunded','refunded') THEN p.amount ELSE 0 END),0)::bigint AS gross,
@@ -100,7 +104,7 @@ export async function searchPayments(merchantId, query, { max = 100 } = {}) {
 
 /** Détail d'un paiement : opérations du grand livre liées (encaissement, remboursements) et webhooks envoyés. */
 export async function paymentDetail(merchantId, id) {
-  const p = await q.get(`SELECT p.*, u.full_name AS payer_name ${PAYMENT_FROM} WHERE p.id = ? AND p.merchant_id = ?`, id, merchantId);
+  const p = await q.get(`SELECT p.*, u.full_name AS payer_name, mu.name AS unit_name ${PAYMENT_FROM} WHERE p.id = ? AND p.merchant_id = ?`, id, merchantId);
   if (!p) throw new HttpError(404, 'payment_not_found', 'Paiement introuvable.');
   const txns = await q.all('SELECT * FROM transactions WHERE payment_id = ? ORDER BY created_at', p.id);
   const events = await q.all(`SELECT id, type, attempts, delivered_at, last_error, created_at FROM webhook_events

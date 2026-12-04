@@ -2,7 +2,7 @@ import { verifyPin } from '../auth.js';
 import { assertNoRecentSimSwap } from './simSwap.js';
 import { config } from '../config.js';
 import { q, tx } from '../db.js';
-import { createTxn, getTxn, getWallet, lockWallet, move, systemWallet, updateTxn } from '../ledger.js';
+import { createTxn, getTxn, lockWallet, move, systemWallet, updateTxn } from '../ledger.js';
 import { checkOutgoing, lockUsers } from '../limits.js';
 import { cardProcessor } from '../providers/cards/index.js';
 import { listOperators } from '../providers/mobileMoney/index.js';
@@ -11,6 +11,7 @@ import { resolveOperator, startCollection, startPayout } from './mobileMoney.js'
 import { assertWithdrawal, parseBreakdown, splitOf } from './paymentSplit.js';
 import { accountWallet } from '../accounts.js';
 import { enqueueEvent } from './webhooks.js';
+import { paymentWallet } from './merchantUnits.js';
 
 export const getPayment = (id) => q.get('SELECT * FROM payments WHERE id=?', id);
 const lockPayment = (id) => q.get('SELECT * FROM payments WHERE id=? FOR UPDATE', id);
@@ -21,6 +22,7 @@ export function serializePayment(p) {
     id: p.id,
     object: 'payment',
     livemode: !!p.livemode,
+    unit_id: p.unit_id || null, // service (sous-compte) de l'entreprise qui reçoit l'argent ; null = compte principal
     amount: p.amount,
     currency: p.currency,
     description: p.description,
@@ -101,19 +103,22 @@ export async function updatePaymentInfo(p, body = {}) {
   return getPayment(p.id);
 }
 
-export async function createPayment(merchant, livemode, body) {
+/** unit : service (sous-compte) de l'entreprise qui reçoit l'argent ; null = compte principal. */
+export async function createPayment(merchant, livemode, body, unit = null) {
   const amount = assertAmount(body.amount);
   const currency = assertCurrency(body.currency);
   const metadata = assertMetadata(body.metadata ?? {});
   const orderRefs = parseOrderRefs(body.order_refs);
   const lines = parseBreakdown(body.breakdown, amount);
+  // La répartition vendeurs (place de marché) se suit sur le compte principal uniquement.
+  if (unit && lines?.length) throw new HttpError(400, 'unit_split_unsupported', 'La répartition entre vendeurs (breakdown) n’est possible que sur le compte principal, pas sur un service.');
   const minutes = Math.min(Math.max(Number(body.expires_in_minutes) || config.paymentExpiryMinutes, 5), 7 * 24 * 60);
   const id = newId('pay');
   const ts = now();
   await q.run(
-    `INSERT INTO payments (id, merchant_id, livemode, amount, currency, description, reference, order_refs, breakdown, status, return_url, cancel_url, metadata, expires_at, created_at, updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,'requires_payment',?,?,?,?,?,?)`,
-    id, merchant.id, livemode ? 1 : 0, amount, currency,
+    `INSERT INTO payments (id, merchant_id, unit_id, livemode, amount, currency, description, reference, order_refs, breakdown, status, return_url, cancel_url, metadata, expires_at, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,'requires_payment',?,?,?,?,?,?)`,
+    id, merchant.id, unit?.id || null, livemode ? 1 : 0, amount, currency,
     String(body.description || '').slice(0, 200) || null,
     body.reference ? String(body.reference).slice(0, 100) : null,
     orderRefs?.length ? JSON.stringify(orderRefs) : null,
@@ -182,7 +187,7 @@ export async function settlePayment(paymentId, txn) {
     if (['succeeded', 'refunded', 'partially_refunded'].includes(p.status)) {
       throw new HttpError(409, 'already_paid', `Paiement ${p.id} déjà réglé : encaissement ${txn.id} à rembourser au payeur.`);
     }
-    const merchantWallet = await getWallet('merchant', p.merchant_id, p.currency);
+    const merchantWallet = await paymentWallet(p);
     const fee = percentFee(p.amount, config.fees.merchantPercent);
     const protection = Math.max(0, Number(txn.amount) - Number(p.amount));
     await move(txn.id, txn.from_wallet, merchantWallet.id, Number(p.amount));
@@ -228,7 +233,7 @@ export async function payWithWallet(paymentId, user, pin) {
     if (business) await assertWithdrawal(w.owner_id, p.currency, total, 'platform_revenue', Number(w.balance));
     const txn = await createTxn({
       type: 'payment', status: 'pending', amount: total, currency: p.currency, method: 'wallet',
-      from_wallet: w.id, to_wallet: (await getWallet('merchant', p.merchant_id, p.currency)).id,
+      from_wallet: w.id, to_wallet: (await paymentWallet(p)).id,
       merchant_id: p.merchant_id, payment_id: p.id,
       description: p.description || `Paiement ${merchant.name}`, metadata: { counterparty: merchant.name, protection_fee: protection, ...(business ? { initiated_by: user.id } : {}) },
     });
@@ -250,7 +255,7 @@ export async function payWithMobileMoney(paymentId, phone, operator, user = null
   try {
     txn = await startCollection({
       type: 'payment', phone: r.phone, operator: r.operator, amount: Number(p.amount) + protection, currency: p.currency,
-      toWalletId: (await getWallet('merchant', p.merchant_id, p.currency)).id,
+      toWalletId: (await paymentWallet(p)).id,
       paymentId: p.id, merchantId: p.merchant_id,
       description: p.description || `Paiement ${merchant.name}`, metadata: { counterparty: merchant.name, protection_fee: protection },
     });
@@ -281,7 +286,7 @@ export async function payWithCard(paymentId, { user, cardId, token, pin }) {
   const txn = await createTxn({
     type: 'payment', status: 'pending', amount: total, currency: p.currency, method: 'card',
     from_wallet: (await systemWallet('float_card', p.currency)).id,
-    to_wallet: (await getWallet('merchant', p.merchant_id, p.currency)).id,
+    to_wallet: (await paymentWallet(p)).id,
     merchant_id: p.merchant_id, payment_id: p.id, provider: cardProcessor().name,
     description: p.description || `Paiement ${merchant.name}`, metadata: { counterparty: merchant.name, protection_fee: protection },
   });
@@ -347,7 +352,7 @@ export async function refundPayment(paymentId, merchant, rawAmount, reason) {
   const remaining = p.amount - p.refunded_amount;
   const amount = rawAmount == null ? remaining : assertAmount(rawAmount);
   if (amount > remaining) throw new HttpError(400, 'amount_too_large', `Montant remboursable restant : ${remaining}.`);
-  const mWallet = await getWallet('merchant', merchant.id, p.currency);
+  const mWallet = await paymentWallet(p);
   if (mWallet.balance < amount) throw new HttpError(402, 'insufficient_funds', 'Solde marchand insuffisant pour ce remboursement.');
   const description = `Remboursement ${merchant.name}${reason ? ` — ${String(reason).slice(0, 80)}` : ''}`;
 

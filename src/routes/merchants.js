@@ -14,6 +14,7 @@ import { assertWithdrawal, purposeOf } from '../services/paymentSplit.js';
 import { listEvents } from '../services/webhooks.js';
 import { accessOf, assertMerchantEnabled, businessProfileOf, createMerchantAccount, issueKey } from '../services/merchants.js';
 import { appUrl, notifyUser } from '../services/notify.js';
+import { archiveUnit, createUnit, listUnits, optionalUnit, payeeWallet, renameUnit, transferBetweenUnits } from '../services/merchantUnits.js';
 import { HttpError, assertAmount, assertCurrency, now, percentFee } from '../util.js';
 
 // =====================================================================
@@ -53,7 +54,9 @@ async function enabledMerchantOf(user) {
 async function serializeMerchant(m, { withSecret = false } = {}) {
   const balances = [];
   for (const c of config.currencies) balances.push({ currency: c, balance: (await getWallet('merchant', m.id, c)).balance });
-  const keys = await q.all('SELECT * FROM api_keys WHERE merchant_id=? AND revoked_at IS NULL ORDER BY created_at DESC', m.id);
+  const keys = await q.all(`SELECT k.*, u.name AS unit_name FROM api_keys k LEFT JOIN merchant_units u ON u.id = k.unit_id
+                             WHERE k.merchant_id=? AND k.revoked_at IS NULL ORDER BY k.created_at DESC`, m.id);
+  const units = await q.all('SELECT id, name FROM merchant_units WHERE merchant_id=? AND archived_at IS NULL ORDER BY created_at', m.id);
   return {
     id: m.id,
     object: 'merchant',
@@ -63,7 +66,8 @@ async function serializeMerchant(m, { withSecret = false } = {}) {
     webhook_url: m.webhook_url,
     ...(withSecret ? { webhook_secret: m.webhook_secret } : {}),
     balances,
-    api_keys: keys.map((k) => ({ id: k.id, mode: k.mode, preview: `${k.prefix}…${k.last4}`, created_at: k.created_at })),
+    api_keys: keys.map((k) => ({ id: k.id, mode: k.mode, preview: `${k.prefix}…${k.last4}`, unit: k.unit_id ? { id: k.unit_id, name: k.unit_name } : null, created_at: k.created_at })),
+    units, // services (sous-comptes) actifs ; soldes détaillés : GET /v1/merchants/me/units
     fees: { percent: config.fees.merchantPercent, withdrawal_percent: config.fees.withdrawalPercent },
     created_at: m.created_at,
   };
@@ -133,7 +137,8 @@ merchantAdminRouter.post('/merchants/me/keys', requireActivated, async (req, res
   const mode = req.body?.mode === 'live' ? 'live' : 'test';
   const { n } = await q.get('SELECT COUNT(*)::int AS n FROM api_keys WHERE merchant_id=? AND revoked_at IS NULL', m.id);
   if (n >= 10) throw new HttpError(400, 'too_many_keys', '10 clés actives maximum : révoquez-en une avant d’en créer une nouvelle.');
-  res.status(201).json({ secret_key: await issueKey(m.id, mode), notice: 'Conservez cette clé secrète : elle ne sera plus affichée.' });
+  const unit = await optionalUnit(m.id, req.body?.unit_id);
+  res.status(201).json({ secret_key: await issueKey(m.id, mode, unit?.id || null), unit: unit ? { id: unit.id, name: unit.name } : null, notice: 'Conservez cette clé secrète : elle ne sera plus affichée.' });
 });
 
 merchantAdminRouter.delete('/merchants/me/keys/:id', async (req, res) => {
@@ -153,8 +158,35 @@ merchantAdminRouter.post('/merchants/me/webhook-secret', async (req, res) => {
 /** Lien de paiement sans code (à partager par WhatsApp, SMS...). */
 merchantAdminRouter.post('/merchants/me/payment-links', requireActivated, async (req, res) => {
   const m = await enabledMerchantOf(req.user);
-  const p = await createPayment(m, config.mode === 'live', { ...req.body, expires_in_minutes: req.body?.expires_in_minutes || 7 * 24 * 60 });
+  const unit = await optionalUnit(m.id, req.body?.unit_id);
+  const p = await createPayment(m, config.mode === 'live', { ...req.body, expires_in_minutes: req.body?.expires_in_minutes || 7 * 24 * 60 }, unit);
   res.status(201).json(serializePayment(p));
+});
+
+// ---------------- Services (sous-comptes) de l'entreprise : solde séparé, géré par le titulaire ----------------
+merchantAdminRouter.get('/merchants/me/units', async (req, res) => {
+  res.json(await listUnits(await enabledMerchantOf(req.user)));
+});
+
+merchantAdminRouter.post('/merchants/me/units', requireActivated, async (req, res) => {
+  res.status(201).json(await createUnit(await enabledMerchantOf(req.user), req.body?.name));
+});
+
+merchantAdminRouter.patch('/merchants/me/units/:id', async (req, res) => {
+  res.json(await renameUnit(await enabledMerchantOf(req.user), req.params.id, req.body?.name));
+});
+
+/** Archiver un service vide (ses clés sont révoquées, ses liens non payés annulés). */
+merchantAdminRouter.delete('/merchants/me/units/:id', async (req, res) => {
+  res.json(await archiveUnit(await enabledMerchantOf(req.user), req.params.id));
+});
+
+/** Transfert interne sans frais : compte principal ⇄ service, ou service ⇄ service. Code PIN requis. */
+merchantAdminRouter.post('/merchants/me/units/transfers', requireActivated, async (req, res) => {
+  const m = await enabledMerchantOf(req.user);
+  if (m.suspended_at) throw new HttpError(403, 'merchant_suspended', 'Votre espace marchand est suspendu : contactez le support.');
+  await verifyPin(req.user, req.body?.pin);
+  res.status(201).json(await transferBetweenUnits(m, req.body || {}));
 });
 
 // ---------------- Suivi des paiements (espace activé par l'équipe) ----------------
@@ -246,13 +278,18 @@ const idem = idempotent((req) => `merchant:${req.merchant.id}`);
 
 async function ownPayment(req) {
   const p = await getPayment(req.params.id);
-  if (!p || p.merchant_id !== req.merchant.id) throw new HttpError(404, 'payment_not_found', 'Paiement introuvable.');
+  // Une clé de service ne voit que les paiements de son service.
+  if (!p || p.merchant_id !== req.merchant.id || (req.unit && p.unit_id !== req.unit.id)) throw new HttpError(404, 'payment_not_found', 'Paiement introuvable.');
   return p;
 }
 
-/** Crée un paiement et renvoie l'URL de la page de paiement hébergée. */
+/**
+ * Crée un paiement et renvoie l'URL de la page de paiement hébergée. Avec une clé de service, le paiement va à ce
+ * service ; avec une clé du compte principal, unit_id (facultatif) choisit le service qui reçoit l'argent.
+ */
 merchantApiRouter.post('/payments', idem, async (req, res) => {
-  const p = await createPayment(req.merchant, req.livemode, req.body || {});
+  const unit = req.unit || await optionalUnit(req.merchant.id, req.body?.unit_id);
+  const p = await createPayment(req.merchant, req.livemode, req.body || {}, unit);
   res.status(201).json(serializePayment(p));
 });
 
@@ -260,6 +297,7 @@ merchantApiRouter.get('/payments', async (req, res) => {
   const limit = Math.min(Number(req.query.limit) || 20, 100);
   const params = [req.merchant.id];
   let where = 'merchant_id=?';
+  if (req.unit) { where += ' AND unit_id=?'; params.push(req.unit.id); }
   if (req.query.status) { where += ' AND status=?'; params.push(String(req.query.status)); }
   if (req.query.reference) { where += ' AND reference=?'; params.push(String(req.query.reference)); }
   if (req.query.order_ref) { where += ' AND order_refs IS NOT NULL AND order_refs::jsonb @> jsonb_build_array(?::text)'; params.push(String(req.query.order_ref)); }
@@ -297,8 +335,8 @@ merchantApiRouter.post('/payments/:id/cancel', async (req, res) => {
 
 merchantApiRouter.get('/balance', async (req, res) => {
   const available = [];
-  for (const c of config.currencies) available.push({ currency: c, amount: (await getWallet('merchant', req.merchant.id, c)).balance });
-  res.json({ object: 'balance', available });
+  for (const c of config.currencies) available.push({ currency: c, amount: (await payeeWallet(req.merchant.id, req.unit?.id, c)).balance });
+  res.json({ object: 'balance', unit_id: req.unit?.id || null, available });
 });
 
 /** Versement du solde marchand vers un numéro Mobile Money. */
@@ -306,19 +344,21 @@ merchantApiRouter.post('/payouts', idem, async (req, res) => {
   const amount = assertAmount(req.body?.amount);
   const currency = assertCurrency(req.body?.currency);
   const fee = percentFee(amount, config.fees.withdrawalPercent);
-  const w = await getWallet('merchant', req.merchant.id, currency);
+  // Clé de service : le versement part du solde du service (la répartition vendeurs ne concerne que le compte principal).
+  const unit = req.unit;
+  const w = await payeeWallet(req.merchant.id, unit?.id, currency);
   const insufficient = () => new HttpError(402, 'insufficient_funds', `Solde insuffisant : ${amount + fee} requis (dont ${fee} de frais).`);
   if (w.balance < amount + fee) throw insufficient();
   const purpose = purposeOf(req.body?.purpose);
-  const st = await assertWithdrawal(req.merchant.id, currency, amount + fee, purpose, Number(w.balance));
+  const st = unit ? { has_split: false } : await assertWithdrawal(req.merchant.id, currency, amount + fee, purpose, Number(w.balance));
   const t = await startPayout({
     type: 'payout', fromWalletId: w.id, phone: req.body?.phone, operator: req.body?.operator,
-    amount, fee, currency, merchantId: req.merchant.id, description: `Versement ${req.merchant.name}`,
-    metadata: st.has_split ? { purpose, ...(req.body?.note ? { reason: String(req.body.note).slice(0, 140) } : {}) } : undefined,
+    amount, fee, currency, merchantId: req.merchant.id, description: `Versement ${req.merchant.name}${unit ? ` — ${unit.name}` : ''}`,
+    metadata: st.has_split ? { purpose, ...(req.body?.note ? { reason: String(req.body.note).slice(0, 140) } : {}) } : unit ? { unit_id: unit.id } : undefined,
     guard: async () => {
       const locked = await lockWallet(w.id);
       if (locked.balance < amount + fee) throw insufficient();
-      await assertWithdrawal(req.merchant.id, currency, amount + fee, purpose, Number(locked.balance));
+      if (!unit) await assertWithdrawal(req.merchant.id, currency, amount + fee, purpose, Number(locked.balance));
     },
   });
   res.status(202).json({ id: t.id, object: 'payout', status: t.status, amount: t.amount, fee: t.fee, currency: t.currency, phone: t.phone, operator: t.operator, created_at: t.created_at });

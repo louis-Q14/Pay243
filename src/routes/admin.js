@@ -118,7 +118,10 @@ backofficeRouter.get('/admin/users/:id', can('users.view'), async (req, res) => 
   const merchant = merchantRow ? { id: merchantRow.id, name: merchantRow.name, created_at: merchantRow.created_at, suspended_at: merchantRow.suspended_at, access: { ...accessOf(merchantRow), request: merchantRow.access_request || null, note: merchantRow.access_note || null }, business: businessProfileOf(merchantRow) } : null;
   // Les ventes sont créditées sur le solde marchand : il fait partie de l'argent du titulaire.
   const merchantWallets = merchant ? await q.all("SELECT id, currency, balance FROM wallets WHERE owner_type='merchant' AND owner_id=? ORDER BY currency", merchant.id) : [];
-  const ids = [...wallets, ...merchantWallets].map((w) => w.id);
+  // Services (sous-comptes) de l'entreprise : leurs soldes font aussi partie de l'argent du titulaire.
+  const unitWallets = merchant ? await q.all(`SELECT w.id, w.currency, w.balance, mu.id AS unit_id, mu.name, mu.archived_at FROM merchant_units mu
+                                                JOIN wallets w ON w.owner_type='unit' AND w.owner_id = mu.id WHERE mu.merchant_id=? ORDER BY mu.created_at, w.currency`, merchant.id) : [];
+  const ids = [...wallets, ...merchantWallets, ...unitWallets].map((w) => w.id);
   const marks = ids.map(() => '?').join(',') || "''";
   const txns = ids.length ? await q.all(`SELECT * FROM transactions WHERE from_wallet IN (${marks}) OR to_wallet IN (${marks}) ORDER BY created_at DESC LIMIT 30`, ...ids, ...ids) : [];
   await logAction(req, 'user.view', u.id);
@@ -126,6 +129,7 @@ backofficeRouter.get('/admin/users/:id', can('users.view'), async (req, res) => 
     user: { ...userRow(u), nationality: u.nationality, timezone: u.timezone, email_verified: !!u.email_verified_at, phone_verified: !!u.phone_verified_at },
     wallets: wallets.map((w) => ({ currency: w.currency, balance: Number(w.balance) })),
     merchant_wallets: merchantWallets.map((w) => ({ currency: w.currency, balance: Number(w.balance) })),
+    unit_wallets: unitWallets.map((w) => ({ unit_id: w.unit_id, name: w.name, archived: !!w.archived_at, currency: w.currency, balance: Number(w.balance) })),
     transactions: txns.map((t) => serializeTxn(t, ids)),
     merchant: merchant || null,
     kyc_submissions: await q.all('SELECT id, status, document_type, created_at, reviewed_at, reviewer, review_note FROM kyc_submissions WHERE user_id=? ORDER BY created_at DESC', u.id),
@@ -292,7 +296,8 @@ backofficeRouter.post('/admin/users/:id/delete', can('users.delete'), async (req
   await tx(async () => {
     await q.get('SELECT id FROM users WHERE id=? FOR UPDATE', u.id);
     const m = await q.get('SELECT id FROM merchants WHERE owner_user_id=?', u.id);
-    const ws = await q.all("SELECT id, currency, balance FROM wallets WHERE (owner_type='user' AND owner_id=?) OR (owner_type='merchant' AND owner_id=?) FOR UPDATE", u.id, m?.id || '');
+    const ws = await q.all(`SELECT id, currency, balance FROM wallets WHERE (owner_type='user' AND owner_id=?) OR (owner_type='merchant' AND owner_id=?)
+                              OR (owner_type='unit' AND owner_id IN (SELECT id FROM merchant_units WHERE merchant_id=?)) FOR UPDATE`, u.id, m?.id || '', m?.id || '');
     const left = ws.filter((w) => Number(w.balance) !== 0);
     if (left.length) throw new HttpError(409, 'balance_not_zero', `Il reste ${left.map((w) => formatMoney(Number(w.balance), w.currency)).join(' et ')} sur ce compte : le client doit d'abord retirer ou envoyer son argent.`);
     const ids = ws.map((w) => w.id);

@@ -4,9 +4,13 @@ import { config } from '../config.js';
 import { isUniqueViolation, q, tx } from '../db.js';
 import { accountWallet } from '../accounts.js';
 import { verifyPin } from '../auth.js';
-import { createTxn, getWallet, lockWallet, move, systemWallet } from '../ledger.js';
+import { createTxn, lockWallet, move, systemWallet } from '../ledger.js';
 import { HttpError, assertAmount, formatMoney, newId, now } from '../util.js';
 import { appUrl, notifyUser } from './notify.js';
+import { payeeWallet, paymentWallet } from './merchantUnits.js';
+
+/** Compte du vendeur concerné par un litige : le service qui a reçu le paiement, sinon le compte principal. */
+const disputeWallet = async (d) => payeeWallet(d.merchant_id, (await q.get('SELECT unit_id FROM payments WHERE id=?', d.payment_id))?.unit_id, d.currency);
 
 export const REASONS = { not_received: 'Objet non reçu', not_as_described: 'Ne correspond pas à la description' };
 const OPEN_DAYS = 180; // délai pour signaler un litige, à compter du paiement
@@ -116,7 +120,7 @@ export async function escalateDispute(user, id) {
 async function releaseHold(d, amount) {
   if (amount <= 0) return;
   const hold = await systemWallet('dispute_hold', d.currency);
-  const mw = await getWallet('merchant', d.merchant_id, d.currency);
+  const mw = await disputeWallet(d);
   const t = await createTxn({ type: 'dispute_release', status: 'succeeded', amount, currency: d.currency, from_wallet: hold.id, to_wallet: mw.id,
     merchant_id: d.merchant_id, payment_id: d.payment_id, description: 'Fin de retenue : litige clos', metadata: { dispute_id: d.id } });
   await move(t.id, hold.id, mw.id, amount);
@@ -140,7 +144,7 @@ async function refundBuyer(d, p) {
   await move(t.id, hold.id, to.id, fromHold);
   let rest = amount - fromHold;
   if (rest > 0) {
-    const mw = await lockWallet((await getWallet('merchant', d.merchant_id, d.currency)).id);
+    const mw = await lockWallet((await disputeWallet(d)).id);
     const fromSeller = Math.min(rest, Math.max(0, Number(mw.balance)));
     await move(t.id, mw.id, to.id, fromSeller);
     rest -= fromSeller;
@@ -284,7 +288,7 @@ export async function openDispute(user, body = {}) {
                    VALUES (?,?,?,?,?,'open',?,?,?,?)`, id, p.id, p.merchant_id, user.id, body.reason, amount, p.currency, ts, ts);
       await q.run('INSERT INTO dispute_messages (id, dispute_id, author, body, created_at) VALUES (?,?,?,?,?)', newId('dmsg'), id, 'buyer', message, ts);
       // Retenue : ce qui est disponible sur le compte du marchand, au plus le montant contesté.
-      const mw = await lockWallet((await getWallet('merchant', p.merchant_id, p.currency)).id);
+      const mw = await lockWallet((await paymentWallet(p)).id);
       const held = Math.min(amount, Math.max(0, Number(mw.balance)));
       if (held > 0) {
         const hold = await systemWallet('dispute_hold', p.currency);

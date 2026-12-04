@@ -508,11 +508,12 @@ settingsRouter.post('/me/close', sensitive, async (req, res) => {
   await tx(async () => {
     await q.get('SELECT id FROM users WHERE id=? FOR UPDATE', u.id);
     const merchant = await q.get('SELECT id FROM merchants WHERE owner_user_id=?', u.id);
-    const owners = [['user', u.id], ...(merchant ? [['merchant', merchant.id]] : [])];
+    const units = merchant ? await q.all('SELECT id FROM merchant_units WHERE merchant_id=?', merchant.id) : [];
+    const owners = [['user', u.id], ...(merchant ? [['merchant', merchant.id]] : []), ...units.map((x) => ['unit', x.id])];
     for (const [type, id] of owners) {
       const w = await q.all('SELECT currency, balance FROM wallets WHERE owner_type=? AND owner_id=? AND balance <> 0', type, id);
       if (w.length) {
-        throw new HttpError(409, 'balance_not_zero', `Videz d'abord ${type === 'user' ? 'votre wallet' : 'votre compte marchand'} (${w.map((x) => `${(x.balance / 100).toFixed(2)} ${x.currency}`).join(', ')}) : retirez ou envoyez ce solde avant de fermer le compte.`);
+        throw new HttpError(409, 'balance_not_zero', `Videz d'abord ${type === 'user' ? 'votre wallet' : type === 'unit' ? 'vos services (sous-comptes)' : 'votre compte marchand'} (${w.map((x) => `${(x.balance / 100).toFixed(2)} ${x.currency}`).join(', ')}) : retirez ou envoyez ce solde avant de fermer le compte.`);
       }
     }
     const ids = await accountWalletIds(u);

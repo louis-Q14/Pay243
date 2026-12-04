@@ -622,4 +622,24 @@ CREATE TABLE admin_badges (
 );
 `,
   },
+  {
+    version: 19,
+    name: 'comptes entreprise : sous-comptes par service (solde séparé, clés API et liens de paiement propres)',
+    // Chaque service a ses wallets (owner_type 'unit'). Un paiement (ou une clé API) rattaché à un service
+    // crédite le solde de ce service ; sans service, le compte principal de l'entreprise (wallet 'merchant').
+    sql: `
+CREATE TABLE merchant_units (
+  id TEXT PRIMARY KEY,
+  merchant_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  archived_at TEXT
+);
+CREATE INDEX idx_merchant_units_merchant ON merchant_units (merchant_id, created_at);
+CREATE UNIQUE INDEX uq_merchant_units_name ON merchant_units (merchant_id, lower(name)) WHERE archived_at IS NULL;
+ALTER TABLE api_keys ADD COLUMN unit_id TEXT;
+ALTER TABLE payments ADD COLUMN unit_id TEXT;
+CREATE INDEX idx_payments_unit ON payments (unit_id, created_at) WHERE unit_id IS NOT NULL;
+`,
+  },
 ];

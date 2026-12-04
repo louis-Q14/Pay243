@@ -498,13 +498,21 @@
     <div id="m-yes">
       <div class="grid" id="m-bal"></div>
       <p class="muted" id="m-bal-hint" style="margin:10px 0 0">Vos ventes arrivent ici, commission déduite. Versez-les sur votre wallet pour les retirer, les envoyer ou payer.</p>
-      <div class="card" style="margin-top:16px">
+      <div class="card" id="m-units-card" style="margin-top:16px">
+        <h2 style="display:flex;justify-content:space-between;align-items:center;gap:10px">Services <small class="muted" id="m-units-count" style="font-size:13px;font-weight:600"></small></h2>
+        <p class="muted" style="margin:0 0 6px">Un sous-compte par service (ventes, livraison, atelier…) : chacun reçoit ses propres paiements sur son propre solde. Transférez entre vos comptes à tout moment, sans frais.</p>
+        <ul class="list units" id="m-units"></ul>
+        <form id="f-unit" class="row" style="margin-top:10px"><input name="name" maxlength="60" required placeholder="Nom du service, ex : Service Livraison" aria-label="Nom du nouveau service" autocomplete="off"><button style="flex:0 0 auto">Ajouter</button></form>
+        <button class="ghost full" type="button" id="m-unit-move" style="margin-top:10px">Transférer entre mes comptes</button>
+      </div>
+      <div class="card">
         <h2>Créer un lien de paiement</h2>
         <form id="f-link">
           <div class="row">
             <div><label>Montant</label><input name="amount" type="text" inputmode="decimal" pattern="\s*\d[\d\s]*([.,]\d{1,2})?\s*" title="Montant, ex. 23,19" autocomplete="off" required></div>
             <div><label>Devise</label><select name="currency"><option>USD</option><option>CDF</option></select></div>
           </div>
+          <div class="unit-pick hidden"><label for="link-unit">Service qui reçoit le paiement</label><select id="link-unit" name="unit_id"></select></div>
           <label>Description</label><input name="description" placeholder="Ex : Commande n°1024">
           <button class="full">Générer le lien</button>
         </form>
@@ -517,6 +525,7 @@
         <h2>Intégration API</h2>
         <div id="m-key-new" class="hidden"><p class="notice">Nouvelle clé secrète — copiez-la maintenant, elle ne sera plus affichée :</p><div class="secret mono" id="m-key"></div></div>
         <label>Clés actives</label><ul class="list" id="m-keys"></ul>
+        <div class="unit-pick hidden"><label for="key-unit">Service de la nouvelle clé</label><select id="key-unit"></select></div>
         <button class="ghost" id="m-newkey">Générer une nouvelle clé test</button>
         <label>Webhook</label>
         <form id="f-webhook" class="row"><input name="webhook_url" placeholder="https://monsite.cd/webhooks/pay243"><button style="flex:0 0 auto">Enregistrer</button></form>
@@ -559,7 +568,7 @@ const detectOp = (phone) => {
   if (['80','84','85','89'].includes(d)) return 'orange';
   return null;
 };
-const TYPE_LABEL = { topup: 'Recharge', transfer: 'Transfert', payment: 'Paiement', refund: 'Remboursement', withdrawal: 'Retrait', conversion: 'Conversion', payout: 'Versement', dispute_hold: 'Retenue (litige)', dispute_release: 'Fin de retenue (litige)' };
+const TYPE_LABEL = { topup: 'Recharge', transfer: 'Transfert', payment: 'Paiement', refund: 'Remboursement', withdrawal: 'Retrait', conversion: 'Conversion', payout: 'Versement', dispute_hold: 'Retenue (litige)', dispute_release: 'Fin de retenue (litige)', internal_transfer: 'Transfert interne' };
 const STATUS_LABEL = { succeeded: 'Réussi', pending: 'En attente', failed: 'Échoué', processing: 'En cours', requires_payment: 'À payer', refunded: 'Remboursé', partially_refunded: 'Remb. partiel', canceled: 'Annulé', expired: 'Expiré' };
 
 function toast(msg, err) {
@@ -1385,18 +1394,83 @@ async function loadMerchant() {
   $('#m-bal-hint').classList.toggle('hidden', single);
   $('#m-bal').innerHTML = single ? '' : m.balances.map((b) => `<div class="balance ${b.currency === 'USD' ? 'usd' : ''}"><small>Ventes ${esc(m.name)} · ${b.currency}</small><div class="amt">${fmt(b.balance, b.currency)}</div>${b.balance > 0 ? `<button class="ghost" data-sweep="${b.currency}" style="margin-top:10px">Verser sur mon wallet</button>` : ''}</div>`).join('');
   bindSweep($('#m-bal'));
-  $('#m-keys').innerHTML = m.api_keys.map((k) => `<li><span class="mono">${k.preview}</span><span class="pill">${k.mode}</span></li>`).join('');
+  $('#m-keys').innerHTML = m.api_keys.map((k) => `<li><span class="mono">${k.preview}</span><span><span class="pill">${k.mode}</span> <span class="muted">${esc(k.unit ? k.unit.name : 'Compte principal')}</span></span></li>`).join('');
+  loadUnits();
   $('#m-whsec').textContent = m.webhook_secret;
   $('#f-webhook').webhook_url.value = m.webhook_url || '';
   const p = await api('GET', '/v1/merchants/me/payments?limit=10');
-  $('#m-payments').innerHTML = p.data.length ? p.data.map((x) => `<li><div><b>${esc(x.description || x.id)}</b>${x.order_refs?.length ? ` <span class="mono" style="font-weight:700;background:var(--k-warn-bg, #fff4cc);color:var(--k-warn, #6b4e00);border-radius:6px;padding:1px 6px">${esc(x.order_refs.join(', '))}</span>` : ''} <span class="pill ${x.status}">${STATUS_LABEL[x.status] || x.status}</span><div class="muted">${x.method ? (x.method === 'mobile_money' ? OPS[x.payer?.operator] : x.method === 'card' ? 'Carte' : 'Wallet Pay243') + ' · ' : ''}${when(x.created_at)}</div></div><div><b>${fmt(x.amount, x.currency)}</b>${x.net != null ? `<div class="muted">net ${fmt(x.net, x.currency)}</div>` : ''}</div></li>`).join('') : '<li class="muted">Aucun paiement.</li>';
+  $('#m-payments').innerHTML = p.data.length ? p.data.map((x) => `<li><div><b>${esc(x.description || x.id)}</b>${x.order_refs?.length ? ` <span class="mono" style="font-weight:700;background:var(--k-warn-bg, #fff4cc);color:var(--k-warn, #6b4e00);border-radius:6px;padding:1px 6px">${esc(x.order_refs.join(', '))}</span>` : ''} <span class="pill ${x.status}">${STATUS_LABEL[x.status] || x.status}</span><div class="muted">${x.unit ? esc(x.unit.name) + ' · ' : ''}${x.method ? (x.method === 'mobile_money' ? OPS[x.payer?.operator] : x.method === 'card' ? 'Carte' : 'Wallet Pay243') + ' · ' : ''}${when(x.created_at)}</div></div><div><b>${fmt(x.amount, x.currency)}</b>${x.net != null ? `<div class="muted">net ${fmt(x.net, x.currency)}</div>` : ''}</div></li>`).join('') : '<li class="muted">Aucun paiement.</li>';
 }
 function showKey(k) { $('#m-key').textContent = k; $('#m-key-new').classList.remove('hidden'); }
-$('#m-newkey').onclick = (e) => busy(e.target, async () => { const r = await api('POST', '/v1/merchants/me/keys', { mode: 'test' }); showKey(r.secret_key); loadMerchant(); });
+$('#m-newkey').onclick = (e) => busy(e.target, async () => { const r = await api('POST', '/v1/merchants/me/keys', { mode: 'test', unit_id: $('#key-unit').value || undefined }); showKey(r.secret_key); loadMerchant(); });
+
+// ---------------- Services (sous-comptes) de l'entreprise ----------------
+let UNITS = null; // { main, data: [...], max }
+const unitBal = (u) => u.balances.map((b) => fmt(b.balance, b.currency)).join(' · ');
+const unitOptions = (list) => [list.main, ...list.data].map((u) => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('');
+async function loadUnits() {
+  try { UNITS = await api('GET', '/v1/merchants/me/units'); } catch (e) { UNITS = null; return; }
+  const n = UNITS.data.length;
+  $('#m-units-count').textContent = `${n} / ${UNITS.max}`;
+  $('#m-units').innerHTML = `<li><div><b>${esc(UNITS.main.name)}</b><div class="muted">Paiements sans service choisi</div></div><div style="text-align:right"><b>${unitBal(UNITS.main)}</b></div></li>`
+    + UNITS.data.map((u) => `<li><div><b>${esc(u.name)}</b><div class="muted">${u.api_keys ? `${u.api_keys} clé${u.api_keys > 1 ? 's' : ''} API · ` : ''}<button class="link" type="button" data-unit-rename="${esc(u.id)}">Renommer</button> · <button class="link" type="button" data-unit-archive="${esc(u.id)}">Archiver</button></div></div><div style="text-align:right"><b>${unitBal(u)}</b></div></li>`).join('');
+  $('#f-unit').classList.toggle('hidden', n >= UNITS.max);
+  $('#m-unit-move').classList.toggle('hidden', n === 0);
+  // Choix du service : lien de paiement et nouvelle clé API (masqué tant qu'il n'y a aucun service)
+  for (const sel of [$('#link-unit'), $('#key-unit')]) { const keep = sel.value; sel.innerHTML = unitOptions(UNITS); if ([...sel.options].some((o) => o.value === keep)) sel.value = keep; }
+  $$('.unit-pick').forEach((x) => x.classList.toggle('hidden', n === 0));
+  $$('[data-unit-rename]').forEach((b) => b.onclick = () => renameUnit(UNITS.data.find((u) => u.id === b.dataset.unitRename)));
+  $$('[data-unit-archive]').forEach((b) => b.onclick = () => archiveUnit(UNITS.data.find((u) => u.id === b.dataset.unitArchive)));
+}
+$('#f-unit').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => {
+  const u = await api('POST', '/v1/merchants/me/units', { name: e.target.name.value });
+  e.target.reset(); toast(`Service « ${u.name} » créé`); loadUnits();
+}); };
+function renameUnit(u) {
+  openModal(`<h3>Renommer le service</h3><form><label>Nouveau nom</label><input name="name" maxlength="60" required value="${esc(u.name)}"><button class="full">Renommer</button></form>`, async (d) => {
+    await api('PATCH', '/v1/merchants/me/units/' + encodeURIComponent(u.id), { name: d.name });
+    closeModal(); toast('Service renommé'); loadMerchant();
+  });
+}
+function archiveUnit(u) {
+  const empty = u.balances.every((b) => b.balance === 0);
+  openModal(`<h3>Archiver « ${esc(u.name)} » ?</h3><p class="muted">${empty
+    ? 'Ses clés API cessent de fonctionner et ses liens de paiement non payés sont annulés. Son historique reste consultable dans le suivi des paiements.'
+    : `Ce service a encore <b>${unitBal(u)}</b> : transférez d'abord ce solde vers un autre compte.`}</p>
+    <form>${empty ? '<button class="full">Archiver le service</button>' : '<button class="full" type="submit">Transférer le solde</button>'}</form>`, async () => {
+    if (!empty) { closeModal(); return openUnitMove(u.id); }
+    await api('DELETE', '/v1/merchants/me/units/' + encodeURIComponent(u.id));
+    closeModal(); toast('Service archivé'); loadMerchant();
+  });
+}
+function openUnitMove(fromId = 'main') {
+  if (!UNITS) return;
+  const opts = unitOptions(UNITS);
+  openModal(`<h3>Transférer entre mes comptes</h3><p class="muted">Instantané et sans frais, entre votre compte principal et vos services.</p>
+    <form><div class="row"><div><label>Depuis</label><select name="from">${opts}</select></div><div><label>Vers</label><select name="to">${opts}</select></div></div>
+    <div class="row"><div><label>Montant</label><input name="amount" ${AMOUNT_ATTRS} required></div><div><label>Devise</label><select name="currency"><option>USD</option><option>CDF</option></select></div></div>
+    <p class="muted" id="move-avail" style="margin:4px 0 0"></p>
+    <label>Motif (facultatif)</label><input name="note" maxlength="140" placeholder="Ex : fonds de caisse de la semaine">
+    ${pinInput}<button class="full">Transférer</button></form>`, async (d) => {
+      const t = await api('POST', '/v1/merchants/me/units/transfers', { from: d.from, to: d.to, currency: d.currency, amount: toMinor(d.amount), note: d.note || undefined, pin: d.pin });
+      closeModal(); toast(`${fmt(t.amount, t.currency)} transférés vers ${t.to.name}`);
+      loadWallets(); loadHistory(); loadMerchant();
+    });
+  const f = $('#modal-body form');
+  f.from.value = fromId;
+  f.to.value = fromId === 'main' ? (UNITS.data[0]?.id || 'main') : 'main';
+  const avail = () => {
+    const u = [UNITS.main, ...UNITS.data].find((x) => x.id === f.from.value);
+    const b = u?.balances.find((x) => x.currency === f.currency.value);
+    $('#move-avail').textContent = b ? `Disponible sur « ${u.name} » : ${fmt(b.balance, b.currency)}` : '';
+  };
+  f.from.onchange = avail; f.currency.onchange = avail; avail();
+}
+$('#m-unit-move').onclick = () => openUnitMove();
 $('#f-webhook').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => { await api('PATCH', '/v1/merchants/me', { webhook_url: e.target.webhook_url.value || null }); toast('Webhook enregistré'); }); };
 $('#f-link').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => {
   const d = formData(e.target);
-  const p = await api('POST', '/v1/merchants/me/payment-links', { ...d, amount: toMinor(d.amount) });
+  const p = await api('POST', '/v1/merchants/me/payment-links', { ...d, amount: toMinor(d.amount), unit_id: d.unit_id || undefined });
   $('#link-url').textContent = p.checkout_url; $('#link-out').classList.remove('hidden');
   $('#link-wa').href = 'https://wa.me/?text=' + encodeURIComponent(`Bonjour, voici votre lien de paiement Pay243 (${fmt(p.amount, p.currency)}) : ${p.checkout_url}`);
   loadMerchant();

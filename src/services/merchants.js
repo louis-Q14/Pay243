@@ -5,11 +5,11 @@ import { q } from '../db.js';
 import { HttpError, newId, now } from '../util.js';
 
 /** Émet une nouvelle clé API (seul son hash est conservé) et renvoie la clé en clair, à afficher une fois. */
-export async function issueKey(merchantId, mode) {
+export async function issueKey(merchantId, mode, unitId = null) {
   if (mode === 'live' && config.mode !== 'live') throw new HttpError(400, 'live_disabled', "Les clés live ne sont disponibles qu'en production, après validation KYB.");
   const k = generateApiKey(mode);
-  await q.run('INSERT INTO api_keys (id, merchant_id, mode, prefix, key_hash, last4, created_at) VALUES (?,?,?,?,?,?,?)',
-    newId('key'), merchantId, mode, k.prefix, k.hash, k.last4, now());
+  await q.run('INSERT INTO api_keys (id, merchant_id, unit_id, mode, prefix, key_hash, last4, created_at) VALUES (?,?,?,?,?,?,?,?)',
+    newId('key'), merchantId, unitId, mode, k.prefix, k.hash, k.last4, now());
   return k.key;
 }
 
