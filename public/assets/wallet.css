@@ -40,15 +40,30 @@ main#app { max-width: 1520px; padding: 0 var(--w-gutter) 56px; }
 #limits { margin: 0; font-size: 13px; line-height: 1.55; color: var(--k-faint); }
 
 /* ---------- Choix du wallet (entreprise avec services) : un index de pochettes, l'actif souligné d'or ---------- */
-.w-switch { display: grid; gap: 10px; }
-.w-list { display: flex; flex-wrap: wrap; gap: 6px 22px; border-bottom: 1px solid var(--k-line); }
-.w-list button {
-  padding: 8px 0 10px; background: none; border: 0; border-radius: 0; font-size: 14px; font-weight: 600; color: var(--k-mute);
-  box-shadow: inset 0 -2px 0 transparent; transition: color .2s var(--w-ease), box-shadow .2s var(--w-ease);
+.w-switch { display: grid; gap: 12px; margin: 0 0 32px; }
+.w-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.w-label { font-size: 13px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--k-faint); }
+#w-move { padding: 0; font-size: 13px; font-weight: 600; }
+/* Un onglet = une carte : nom du wallet + ses soldes. Une seule ligne, défilement horizontal au-delà. */
+.w-list {
+  display: flex; gap: 10px; overflow-x: auto; padding: 2px 2px 8px; scroll-snap-type: x proximity; scrollbar-width: thin;
+  scrollbar-color: var(--k-line-2) transparent;
 }
-.w-list button:hover { color: var(--k-ivory); background: none; }
-.w-list button[aria-pressed="true"] { color: var(--k-ivory); box-shadow: inset 0 -2px 0 var(--k-gold); }
-#w-move { justify-self: start; padding: 0; font-size: 13px; font-weight: 600; }
+.w-list button {
+  flex: 0 0 auto; display: grid; gap: 6px; min-width: 190px; max-width: 280px; padding: 14px 18px 13px;
+  text-align: left; scroll-snap-align: start; background: var(--k-panel); border: 1px solid var(--k-line); border-radius: 2px;
+  color: var(--k-mute); transition: border-color .2s var(--w-ease), background-color .2s var(--w-ease), color .2s var(--w-ease);
+}
+.w-list button:hover { border-color: var(--k-line-2); color: var(--k-ivory); background: var(--k-panel); }
+.w-list button:focus-visible { outline: 2px solid var(--k-gold); outline-offset: 2px; }
+.w-list button[aria-selected="true"] { border-color: var(--k-gold); background: rgba(212, 173, 90, .08); color: var(--k-ivory); }
+.w-name { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 15px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.w-name .ico { flex: none; width: 16px; height: 16px; }
+.w-list button[aria-selected="true"] .w-name { color: var(--k-gold-hi); }
+.w-bal { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--k-faint); white-space: nowrap; }
+.w-list button[aria-selected="true"] .w-bal { color: var(--k-mute); }
+.carnet .h-of { color: var(--k-gold-hi); }
+@media (max-width: 640px) { .w-list button { min-width: 160px; } }
 .acc-note { margin: -4px 0 14px; padding: 8px 12px; border: 1px solid rgba(212, 173, 90, .3); border-radius: 2px; background: rgba(212, 173, 90, .07); font-size: 14px; color: var(--k-mute); }
 .acc-note b { color: var(--k-ivory); }
 

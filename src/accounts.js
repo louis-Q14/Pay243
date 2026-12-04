@@ -3,6 +3,7 @@
 import { q, tx } from './db.js';
 import { createTxn, getWallet, move } from './ledger.js';
 import { HttpError } from './util.js';
+import { config } from './config.js';
 
 /**
  * Wallet choisi par un compte entreprise : null (compte principal) ou un de ses services actifs.
@@ -19,12 +20,20 @@ export async function accountUnit(user, raw) {
   return u;
 }
 
-/** Wallets proposés à un compte entreprise : le compte principal puis ses services actifs (vide sans service). */
+/** Wallets proposés à un compte entreprise : le compte principal puis ses services actifs, avec leurs soldes (vide sans service). */
 export async function accountChoices(user) {
   if (user.account_type !== 'business') return [];
-  const rows = await q.all(`SELECT u.id, u.name FROM merchant_units u JOIN merchants m ON m.id = u.merchant_id
-                             WHERE m.owner_user_id=? AND u.archived_at IS NULL ORDER BY u.created_at`, user.id);
-  return rows.length ? [{ id: 'main', name: 'Compte principal' }, ...rows.map((u) => ({ id: u.id, name: u.name }))] : [];
+  const m = await q.get('SELECT id FROM merchants WHERE owner_user_id=?', user.id);
+  if (!m) return [];
+  const rows = await q.all('SELECT id, name FROM merchant_units WHERE merchant_id=? AND archived_at IS NULL ORDER BY created_at', m.id);
+  if (!rows.length) return [];
+  const ws = await q.all(`SELECT owner_type, owner_id, currency, balance FROM wallets
+                           WHERE (owner_type='merchant' AND owner_id=?) OR (owner_type='unit' AND owner_id IN (SELECT id FROM merchant_units WHERE merchant_id=?))`, m.id, m.id);
+  const balances = (type, id) => config.currencies.map((c) => ({ currency: c, balance: Number(ws.find((w) => w.owner_type === type && w.owner_id === id && w.currency === c)?.balance || 0) }));
+  return [
+    { id: 'main', name: 'Compte principal', balances: balances('merchant', m.id) },
+    ...rows.map((u) => ({ id: u.id, name: u.name, balances: balances('unit', u.id) })),
+  ];
 }
 
 /** Le wallet du compte dans une devise (ou celui d'un service de l'entreprise, voir accountUnit). */

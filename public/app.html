@@ -433,14 +433,14 @@
   </div>
 
   <section id="tab-home">
+   <!-- Entreprise avec services : un onglet par wallet (compte principal + chaque service), chacun avec son solde et son historique -->
+   <div class="w-switch hidden" id="w-switch">
+     <div class="w-head"><span class="w-label">Mes wallets</span><button type="button" class="link" id="w-move">Transférer entre mes wallets</button></div>
+     <div class="w-list" role="tablist" aria-label="Wallets de l'entreprise" id="w-list"></div>
+   </div>
    <div class="home">
     <div class="home-side">
     <!-- La pochette : les deux soldes dans un seul objet, filet de dorure et fil RDC au pied -->
-    <!-- Entreprise avec services : un wallet par service en plus du compte principal, chacun géré à part -->
-    <div class="w-switch hidden" id="w-switch">
-      <div class="w-list" role="group" aria-label="Choisir le wallet" id="w-list"></div>
-      <button type="button" class="link" id="w-move">Transférer entre mes wallets</button>
-    </div>
     <div class="plaque">
       <div class="pl-top"><span id="pl-name">Solde disponible</span><span aria-hidden="true">CDF · USD</span></div>
       <div class="balance cdf"><small>Franc congolais</small><div class="amt" id="bal-CDF">—</div></div>
@@ -461,7 +461,7 @@
     <div class="card hidden" id="sales-box"></div>
     <!-- Le carnet : l'historique groupé par jour, un fil relie les opérations -->
     <div class="card carnet">
-      <h2>Historique</h2>
+      <h2>Historique<span class="h-of" id="h-of"></span></h2>
       <ul class="list" id="history"><li class="muted">Aucune opération pour l'instant.</li></ul>
     </div>
     </div>
@@ -727,14 +727,33 @@ const accNote = (verb) => (ACCOUNT !== 'main' || $('#w-list').children.length ? 
 function setAccount(id) {
   ACCOUNT = id || 'main';
   try { ACCOUNT === 'main' ? localStorage.removeItem('pay243_wallet') : localStorage.setItem('pay243_wallet', ACCOUNT); } catch {}
+  // L'historique du wallet précédent disparaît tout de suite : jamais deux wallets mélangés à l'écran
+  HIST = new Map(); $('#history').innerHTML = '<li class="muted">Chargement…</li>';
+  $$('#w-list [data-acc]').forEach((b) => { const on = b.dataset.acc === ACCOUNT; b.setAttribute('aria-selected', on); b.tabIndex = on ? 0 : -1; });
   return Promise.all([loadWallets(), loadHistory()]);
 }
+const tabBal = (a) => (a.balances || []).map((b) => fmt(b.balance, b.currency)).join(' · ');
 function renderSwitch(accounts) {
   const box = $('#w-switch');
   box.classList.toggle('hidden', !accounts.length);
-  $('#w-list').innerHTML = accounts.map((a) => `<button type="button" data-acc="${esc(a.id)}" aria-pressed="${a.id === ACCOUNT}">${esc(a.name)}</button>`).join('');
+  $('#w-list').innerHTML = accounts.map((a) => {
+    const on = a.id === ACCOUNT;
+    return `<button type="button" role="tab" data-acc="${esc(a.id)}" aria-selected="${on}" tabindex="${on ? 0 : -1}" title="${esc(a.name)}">
+      <span class="w-name">${a.id === 'main' ? '<svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7Z"/><path d="M4 7l11-3v3"/></svg>' : ''}${esc(a.name)}</span>
+      <span class="w-bal">${esc(tabBal(a))}</span></button>`;
+  }).join('');
   $$('#w-list [data-acc]').forEach((b) => b.onclick = () => { if (b.dataset.acc !== ACCOUNT) setAccount(b.dataset.acc).catch((e) => toast(e.message, true)); });
+  $('#w-list [aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
+// Clavier : flèches gauche / droite entre les onglets
+$('#w-list').addEventListener('keydown', (e) => {
+  if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+  const tabs = $$('#w-list [data-acc]'), i = tabs.indexOf(document.activeElement);
+  if (i < 0) return;
+  e.preventDefault();
+  const next = tabs[e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : (i + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+  next.focus(); next.click();
+});
 $('#w-move').onclick = async () => {
   try { if (!UNITS) await loadUnits(); } catch {}
   if (!UNITS) return toast('Services indisponibles pour le moment.', true);
@@ -742,7 +761,11 @@ $('#w-move').onclick = async () => {
 };
 async function loadWallets() {
   let w;
-  try { w = await api('GET', '/v1/wallets' + unitQs()); } catch (e) {
+  const asked = ACCOUNT;
+  try {
+    w = await api('GET', '/v1/wallets' + unitQs());
+    if (asked !== ACCOUNT) return; // changement d'onglet entre-temps : l'appel suivant affichera le bon wallet
+  } catch (e) {
     if (ACCOUNT === 'main') throw e;
     ACCOUNT = 'main'; try { localStorage.removeItem('pay243_wallet'); } catch {} // service archivé : retour au compte principal
     w = await api('GET', '/v1/wallets');
@@ -750,7 +773,9 @@ async function loadWallets() {
   }
   ACCOUNT = w.account?.id || 'main'; ACCOUNT_NAME = w.account?.name || 'Compte principal';
   renderSwitch(w.accounts || []);
-  $('#pl-name').textContent = (w.accounts || []).length ? ACCOUNT_NAME : 'Solde disponible';
+  const multi = (w.accounts || []).length > 0;
+  $('#pl-name').textContent = multi ? ACCOUNT_NAME : 'Solde disponible';
+  $('#h-of').textContent = multi ? ' · ' + ACCOUNT_NAME : '';
   PROTECTION = w.protection || null; // Protection des achats activée ou non (back-office)
   w.data.forEach((x) => {
     const el = $('#bal-' + x.currency), v = fmt(x.balance, x.currency);
@@ -873,10 +898,12 @@ const shortWhen = (iso) => { try { return new Date(iso).toLocaleString('fr-FR', 
 
 async function loadHistory() {
   let t;
+  const asked = ACCOUNT;
   try { t = await api('GET', '/v1/transactions?limit=30' + unitQs('&')); } catch (e) {
     if (ACCOUNT !== 'main') return; // service archivé : loadWallets revient au compte principal et recharge l'historique
     throw e;
   }
+  if (asked !== ACCOUNT) return; // l'utilisateur a changé d'onglet entre-temps : cette réponse n'est plus la bonne
   HIST = new Map(t.data.map((x) => [x.id, x]));
   // Le carnet : un intitulé de jour (« Aujourd'hui », « Hier », sinon la date) avant chaque nouveau jour
   const dayKey = (iso) => { try { return new Date(iso).toLocaleDateString('fr-CA', { timeZone: ME?.timezone }); } catch { return String(iso).slice(0, 10); } };

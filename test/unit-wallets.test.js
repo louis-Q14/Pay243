@@ -75,6 +75,8 @@ test('wallet entreprise : le compte principal et chaque service ont leur propre 
   assert.equal(main.status, 200);
   assert.deepEqual(main.body.accounts.map((a) => a.name), ['Compte principal', 'Ventes', 'Livraison'], 'GET /v1/wallets (src/routes/wallet.js) liste les wallets de l’entreprise');
   assert.deepEqual(main.body.account, { id: 'main', name: 'Compte principal' });
+  const usd = (a) => a.balances.find((b) => b.currency === 'USD').balance;
+  assert.deepEqual(main.body.accounts.map(usd), [5000, 10000, 0], 'chaque onglet porte le solde de son propre wallet');
   assert.equal(await bal(null), 5000);
   const v = await biz('GET', `/v1/wallets?unit_id=${S.ventes}`);
   assert.deepEqual(v.body.account, { id: S.ventes, name: 'Ventes' });
