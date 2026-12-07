@@ -121,6 +121,32 @@ test('wallet de service : conversion et retrait restent dans le service', async 
   assert.equal(await bal(null), 5000);
 });
 
+test('page marchand : filtre par service (sorties, synthèse, solde)', async () => {
+  const outs = async (unit) => (await biz('GET', `/v1/merchants/me/outflows${unit ? `?unit=${unit}` : ''}`)).body;
+  const ventes = await outs(S.ventes);
+  assert.equal(ventes.total, 2, 'GET /v1/merchants/me/outflows?unit= (src/services/merchantMonitoring.js) : envoi + retrait de Ventes');
+  assert.ok(ventes.data.every((o) => o.unit?.name === 'Ventes'), 'chaque sortie indique son service');
+  assert.equal((await outs('main')).total, 0, 'compte principal : aucune sortie');
+  assert.equal((await outs(S.livraison)).total, 0);
+  assert.equal((await outs()).total, 2, 'tous les wallets');
+
+  const sum = async (unit) => (await biz('GET', `/v1/merchants/me/monitoring/summary${unit ? `?unit=${unit}` : ''}`)).body.currencies.find((c) => c.currency === 'USD');
+  assert.equal((await sum(S.ventes)).balance, await bal(S.ventes), 'solde du service');
+  assert.equal((await sum('main')).balance, 5000, 'solde du compte principal');
+  assert.equal((await sum()).balance, 5000 + (await bal(S.ventes)), 'tous les wallets de l’entreprise');
+  assert.equal((await sum(S.ventes)).outflows.total, 3000 + 2000 + 20, 'sorties de Ventes (envoi, retrait + frais)');
+  assert.equal((await sum('main')).outflows.total, 0);
+
+  const csv = await (await fetch(`${base}/v1/merchants/me/outflows?format=csv&unit=${S.ventes}`, { headers: { Authorization: `Bearer ${S.biz.token}` } })).text();
+  assert.match(csv.split('\r\n')[0], /;Service$/);
+  assert.match(csv.split('\r\n')[1], /;Ventes$/);
+
+  const other = await business('Atelier Kasa', 'Marc Kasa');
+  const r = await api('GET', `/v1/merchants/me/outflows?unit=${S.ventes}`, { token: other.token });
+  assert.equal(r.status, 404, 'service d’une autre entreprise');
+  assert.equal(r.body.error.code, 'unit_not_found');
+});
+
 test('wallet de service : refusé pour un service d’une autre entreprise ou un compte personnel', async () => {
   const other = await business('Atelier Nsele', 'Joseph Nsele');
   const r = await api('GET', `/v1/wallets?unit_id=${S.ventes}`, { token: other.token });

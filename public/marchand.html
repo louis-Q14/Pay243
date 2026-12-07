@@ -178,6 +178,7 @@
     </div>
     <div class="controls">
       <div class="seg" id="cur" role="group" aria-label="Devise"><button data-c="USD" class="on">USD</button><button data-c="CDF">CDF</button></div>
+      <select id="unit" class="hidden" aria-label="Service"></select>
       <select id="period" aria-label="Période">
         <option value="today">Aujourd'hui</option>
         <option value="7">7 derniers jours</option>
@@ -269,7 +270,10 @@ const methodOf = (method, operator) => method === 'mobile_money' ? (OPS[operator
 const refsHtml = (refs) => refs?.length ? `<div class="refs">${refs.map((r) => `<span class="ref">${esc(r)}</span>`).join('')}</div>` : '<span class="ref none">N° de vente non rattaché</span>';
 
 // ---------------- État ----------------
-const S = { currency: 'USD', view: 'in', offset: 0, limit: 25, merchant: null };
+const S = { currency: 'USD', view: 'in', offset: 0, limit: 25, merchant: null, unit: '', units: [] };
+try { S.unit = localStorage.getItem('pay243_mon_unit') || ''; } catch {}
+/** Entreprise avec services : nom du service d'une ligne (rien quand un seul service est affiché). */
+const unitTag = (u) => (S.units.length && !S.unit ? `<div class="sub">${esc(u?.name || 'Compte principal')}</div>` : '');
 try { const c = localStorage.getItem('pay243_mon_cur'); if (c === 'CDF' || c === 'USD') S.currency = c; } catch {}
 
 function period() {
@@ -289,6 +293,7 @@ function period() {
 
 function filterParams() {
   const f = $('#filters'); const p = new URLSearchParams({ ...period(), currency: S.currency });
+  if (S.unit) p.set('unit', S.unit);
   if (f.q.value.trim()) p.set('q', f.q.value.trim());
   if (f.status.value) p.set('status', f.status.value);
   if (f.extra.value) p.set(S.view === 'in' ? 'method' : 'type', f.extra.value);
@@ -311,12 +316,14 @@ function setupFilters() {
 // ---------------- Synthèse ----------------
 async function loadSummary() {
   const p = period();
-  const s = await api('GET', '/v1/merchants/me/monitoring/summary?' + new URLSearchParams(p));
+  const s = await api('GET', '/v1/merchants/me/monitoring/summary?' + new URLSearchParams({ ...p, ...(S.unit ? { unit: S.unit } : {}) }));
   const c = s.currencies.find((x) => x.currency === S.currency);
   const cur = c.currency;
   const rate = c.attempts.success_rate == null ? '—' : Math.round(c.attempts.success_rate * 100) + ' %';
+  const balNote = !S.units.length ? 'Ventes non encore versées'
+    : !S.unit ? 'Tous les wallets de l’entreprise' : S.unit === 'main' ? 'Compte principal' : `Wallet « ${esc(S.units.find((u) => u.id === S.unit)?.name || '')} »`;
   $('#kpis').innerHTML = `
-    <div class="kpi main"><small>Solde disponible</small><div class="v">${fmt(c.balance, cur)}</div><div class="s">Ventes non encore versées</div></div>
+    <div class="kpi main"><small>Solde disponible</small><div class="v">${fmt(c.balance, cur)}</div><div class="s">${balNote}</div></div>
     <div class="kpi"><small>Encaissé net</small><div class="v">${fmt(c.received.net, cur)}</div><div class="s">${fmt(c.received.gross, cur)} brut · ${fmt(c.received.fees, cur)} de commission</div></div>
     <div class="kpi"><small>Paiements réussis</small><div class="v">${c.received.count.toLocaleString('fr-FR')}</div><div class="s">Taux de réussite ${rate} · ${c.attempts.failed} échoué${c.attempts.failed > 1 ? 's' : ''}, ${c.attempts.abandoned} abandonné${c.attempts.abandoned > 1 ? 's' : ''}</div></div>
     <div class="kpi"><small>Sorties</small><div class="v">${fmt(c.outflows.total, cur)}</div><div class="s">${fmt(c.outflows.payouts_wallet.amount + c.outflows.payouts_mobile_money.amount, cur)} versés · ${fmt(c.outflows.refunds.amount, cur)} remboursés${c.outflows.pending ? ` · ${c.outflows.pending} en attente` : ''}</div></div>
@@ -492,7 +499,7 @@ function rowIn(x) {
   const sub = x.payer?.name && x.payer?.phone ? `<div class="sub">${esc(x.payer.phone)}</div>` : '';
   return `<tr data-id="${esc(x.id)}" tabindex="0">
     <td data-c="refs">${refsHtml(x.order_refs)}<div class="pid">${esc(x.id)}</div></td>
-    <td data-c="desc" class="desc">${esc(x.description || '—')}${x.reference && x.reference.length <= 24 ? `<div class="sub">Réf. ${esc(x.reference)}</div>` : ''}</td>
+    <td data-c="desc" class="desc">${esc(x.description || '—')}${x.reference && x.reference.length <= 24 ? `<div class="sub">Réf. ${esc(x.reference)}</div>` : ''}${unitTag(x.unit)}</td>
     <td class="opt">${esc(payer)}${sub}</td>
     <td class="opt">${esc(methodOf(x.method, x.payer?.operator))}</td>
     <td data-c="meta" style="white-space:nowrap">${pill(x.status)}</td>
@@ -516,7 +523,7 @@ function rowOut(o) {
   const dest = destOf(o);
   return `<tr data-id="${esc(o.id)}" tabindex="0">
     <td data-c="refs"><b>${esc(kindOf(o))}</b><div class="pid">${esc(o.id)}</div></td>
-    <td data-c="desc">${o.payment ? `${refsHtml(o.payment.order_refs)}<div class="sub">${esc(o.payment.description || o.payment.id)}</div>` : '<span class="muted">—</span>'}${o.reason ? `<div class="sub">Motif : ${esc(o.reason)}</div>` : ''}</td>
+    <td data-c="desc">${o.payment ? `${refsHtml(o.payment.order_refs)}<div class="sub">${esc(o.payment.description || o.payment.id)}</div>` : '<span class="muted">—</span>'}${o.reason ? `<div class="sub">Motif : ${esc(o.reason)}</div>` : ''}${unitTag(o.unit)}</td>
     <td class="opt">${esc(dest)}</td>
     <td data-c="meta">${pill(o.status)}</td>
     <td class="opt" style="white-space:nowrap">${when(o.created_at)}</td>
@@ -677,6 +684,19 @@ $('#period').onchange = () => {
   reload();
 };
 $('#d-from').onchange = reload; $('#d-to').onchange = reload;
+$('#unit').onchange = () => { S.unit = $('#unit').value; try { localStorage.setItem('pay243_mon_unit', S.unit); } catch {} reload(); };
+
+/** Entreprise avec services : liste « Tous les wallets / Compte principal / chaque service ». */
+async function loadUnits() {
+  if (!S.business) { S.unit = ''; return; }
+  try { S.units = (await api('GET', '/v1/merchants/me/units')).data || []; } catch { S.units = []; }
+  const sel = $('#unit');
+  if (!S.units.length) { S.unit = ''; sel.classList.add('hidden'); return; }
+  if (S.unit && S.unit !== 'main' && !S.units.some((u) => u.id === S.unit)) S.unit = ''; // service archivé ou supprimé
+  sel.innerHTML = `<option value="">Tous les wallets</option><option value="main">Compte principal</option>${S.units.map((u) => `<option value="${esc(u.id)}">${esc(u.name)}</option>`).join('')}`;
+  sel.value = S.unit;
+  sel.classList.remove('hidden');
+}
 $('#refresh').onclick = reload;
 $$('[data-view]').forEach((b) => b.onclick = () => {
   S.view = b.dataset.view; S.offset = 0;
@@ -703,6 +723,7 @@ async function boot() {
   // Recherche directe : /marchand?q=514687-MHM-681749
   const q0 = new URLSearchParams(location.search).get('q');
   if (q0) { $('#filters').q.value = q0; $('#period').value = '365'; }
+  await loadUnits();
   setupFilters();
   reload();
 }

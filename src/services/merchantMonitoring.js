@@ -54,6 +54,25 @@ export function monitoringPayment(p) {
   };
 }
 
+/**
+ * Service filtré (sous-compte) : undefined (tous les wallets), 'main' (compte principal) ou l'identifiant
+ * d'un service de CE marchand (archivé compris, pour consulter son historique). Sinon 404.
+ */
+async function unitScope(merchantId, raw) {
+  if (raw == null || raw === '') return undefined;
+  if (raw === 'main') return 'main';
+  const u = await q.get('SELECT id FROM merchant_units WHERE id=? AND merchant_id=?', String(raw).slice(0, 60), merchantId);
+  if (!u) throw new HttpError(404, 'unit_not_found', 'Service introuvable.');
+  return u.id;
+}
+
+/** Condition SQL sur le wallet d'origine d'une opération (alias fw) : sorties d'un service ou du compte principal. */
+const fromWalletScope = (unit) => (unit === 'main' ? { sql: " AND COALESCE(fw.owner_type, '') <> 'unit'", args: [] }
+  : unit ? { sql: " AND fw.owner_type = 'unit' AND fw.owner_id = ?", args: [unit] } : { sql: '', args: [] });
+/** Condition SQL sur le service d'un paiement (sans alias). */
+const paymentScope = (unit) => (unit === 'main' ? { sql: ' AND unit_id IS NULL', args: [] }
+  : unit ? { sql: ' AND unit_id = ?', args: [unit] } : { sql: '', args: [] });
+
 function paymentFilters(merchantId, query) {
   const where = ['p.merchant_id = ?'];
   const args = [merchantId];
@@ -85,7 +104,7 @@ function paymentFilters(merchantId, query) {
 const PAYMENT_FROM = 'FROM payments p LEFT JOIN users u ON u.id = p.customer_user_id LEFT JOIN merchant_units mu ON mu.id = p.unit_id';
 
 export async function searchPayments(merchantId, query, { max = 100 } = {}) {
-  const { sql, args } = paymentFilters(merchantId, query);
+  const { sql, args } = paymentFilters(merchantId, { ...query, unit: await unitScope(merchantId, query.unit) });
   const { limit, offset } = pageOf(query, max);
   const rows = await q.all(`SELECT p.*, u.full_name AS payer_name, mu.name AS unit_name ${PAYMENT_FROM} WHERE ${sql}
                             ORDER BY COALESCE(p.paid_at, p.created_at) DESC, p.id DESC LIMIT ? OFFSET ?`, ...args, limit, offset);
@@ -133,6 +152,9 @@ function outflowFilters(merchantId, query) {
   if (status) where.push('t.status = ?'), args.push(status);
   const currency = inList(query.currency, config.currencies);
   if (currency) where.push('t.currency = ?'), args.push(currency);
+  // Service : une sortie appartient au wallet dont elle part (versement, retrait ou remboursement depuis ce service).
+  const scope = fromWalletScope(query.unit);
+  if (scope.sql) where.push(scope.sql.replace(/^ AND /, '')), args.push(...scope.args);
   const s = String(query.q || '').trim().slice(0, 100);
   if (s) {
     const like = `%${escapeLike(s)}%`;
@@ -142,7 +164,8 @@ function outflowFilters(merchantId, query) {
   return { sql: where.join(' AND '), args };
 }
 
-const OUT_FROM = 'FROM transactions t LEFT JOIN payments p ON p.id = t.payment_id';
+const OUT_FROM = `FROM transactions t LEFT JOIN payments p ON p.id = t.payment_id LEFT JOIN wallets fw ON fw.id = t.from_wallet
+                  LEFT JOIN merchant_units mu ON fw.owner_type = 'unit' AND mu.id = fw.owner_id`;
 
 function serializeOutflow(t) {
   const meta = parseJson(t.metadata, {});
@@ -165,15 +188,17 @@ function serializeOutflow(t) {
     purpose: meta.purpose || null, // platform_revenue : retrait des revenus · seller_payout : reversement vendeurs
     failure_reason: t.failure_reason,
     payment: t.payment_id ? { id: t.payment_id, reference: t.p_reference, order_refs: parseJson(t.p_order_refs, []), description: t.p_description } : null,
+    unit: t.unit_id ? { id: t.unit_id, name: t.unit_name } : null, // service (sous-compte) d'où part l'argent
+
     created_at: t.created_at,
     updated_at: t.updated_at,
   };
 }
 
 export async function searchOutflows(merchantId, query, { max = 100 } = {}) {
-  const { sql, args } = outflowFilters(merchantId, query);
+  const { sql, args } = outflowFilters(merchantId, { ...query, unit: await unitScope(merchantId, query.unit) });
   const { limit, offset } = pageOf(query, max);
-  const rows = await q.all(`SELECT t.*, p.reference AS p_reference, p.order_refs AS p_order_refs, p.description AS p_description
+  const rows = await q.all(`SELECT t.*, p.reference AS p_reference, p.order_refs AS p_order_refs, p.description AS p_description, mu.id AS unit_id, mu.name AS unit_name
                             ${OUT_FROM} WHERE ${sql} ORDER BY t.created_at DESC, t.id DESC LIMIT ? OFFSET ?`, ...args, limit, offset);
   const totals = await q.all(`SELECT t.currency, COUNT(*)::int AS n,
                                 COALESCE(SUM(CASE WHEN t.status <> 'failed' THEN t.amount + t.fee ELSE 0 END),0)::bigint AS total
@@ -190,26 +215,39 @@ export async function searchOutflows(merchantId, query, { max = 100 } = {}) {
 /** Synthèse de la période, par devise, et série quotidienne des encaissements nets. */
 export async function monitoringSummary(merchantId, query) {
   const { from, to } = periodOf(query);
+  const unit = await unitScope(merchantId, query.unit);
+  const ps = paymentScope(unit); const ws = fromWalletScope(unit);
   const paid = await q.all(`SELECT currency, COUNT(*)::int AS n, COALESCE(SUM(amount),0)::bigint AS gross, COALESCE(SUM(fee),0)::bigint AS fees
                               FROM payments WHERE merchant_id = ? AND status IN ('succeeded','partially_refunded','refunded')
-                               AND paid_at >= ? AND paid_at < ? GROUP BY currency`, merchantId, from, to);
+                               AND paid_at >= ? AND paid_at < ?${ps.sql} GROUP BY currency`, merchantId, from, to, ...ps.args);
   const attempts = await q.all(`SELECT currency, status, COUNT(*)::int AS n, COALESCE(SUM(amount),0)::bigint AS amount FROM payments
-                                 WHERE merchant_id = ? AND created_at >= ? AND created_at < ? GROUP BY currency, status`, merchantId, from, to);
-  const outs = await q.all(`SELECT currency, type, method, status, COUNT(*)::int AS n, COALESCE(SUM(amount),0)::bigint AS amount, COALESCE(SUM(fee),0)::bigint AS fees
-                              FROM transactions WHERE merchant_id = ? AND type IN ('payout','refund') AND created_at >= ? AND created_at < ?
-                             GROUP BY currency, type, method, status`, merchantId, from, to);
+                                 WHERE merchant_id = ? AND created_at >= ? AND created_at < ?${ps.sql} GROUP BY currency, status`, merchantId, from, to, ...ps.args);
+  const outs = await q.all(`SELECT t.currency, t.type, t.method, t.status, COUNT(*)::int AS n, COALESCE(SUM(t.amount),0)::bigint AS amount, COALESCE(SUM(t.fee),0)::bigint AS fees
+                              FROM transactions t LEFT JOIN wallets fw ON fw.id = t.from_wallet
+                             WHERE t.merchant_id = ? AND t.type IN ('payout','refund') AND t.created_at >= ? AND t.created_at < ?${ws.sql}
+                             GROUP BY t.currency, t.type, t.method, t.status`, merchantId, from, to, ...ws.args);
   const daily = await q.all(`SELECT currency, substr(paid_at,1,10) AS day, COUNT(*)::int AS n, COALESCE(SUM(amount - fee),0)::bigint AS net
                                FROM payments WHERE merchant_id = ? AND status IN ('succeeded','partially_refunded','refunded')
-                                AND paid_at >= ? AND paid_at < ? GROUP BY 1, 2 ORDER BY 2`, merchantId, from, to);
+                                AND paid_at >= ? AND paid_at < ?${ps.sql} GROUP BY 1, 2 ORDER BY 2`, merchantId, from, to, ...ps.args);
   const open = await q.all(`SELECT currency, COUNT(*)::int AS n, COALESCE(SUM(amount),0)::bigint AS amount FROM payments
-                             WHERE merchant_id = ? AND (status = 'processing' OR (status = 'requires_payment' AND expires_at >= ?))
-                             GROUP BY currency`, merchantId, new Date().toISOString());
-  const wallets = await q.all("SELECT currency, balance FROM wallets WHERE owner_type = 'merchant' AND owner_id = ?", merchantId);
+                             WHERE merchant_id = ? AND (status = 'processing' OR (status = 'requires_payment' AND expires_at >= ?))${ps.sql}
+                             GROUP BY currency`, merchantId, new Date().toISOString(), ...ps.args);
+  // Solde : celui du service choisi, du compte principal, ou de tous les wallets de l'entreprise.
+  const wallets = unit && unit !== 'main'
+    ? await q.all("SELECT currency, balance FROM wallets WHERE owner_type = 'unit' AND owner_id = ?", unit)
+    : await q.all(`SELECT currency, SUM(balance)::bigint AS balance FROM wallets
+                    WHERE (owner_type = 'merchant' AND owner_id = ?)${unit ? '' : " OR (owner_type = 'unit' AND owner_id IN (SELECT id FROM merchant_units WHERE merchant_id = ?))"}
+                    GROUP BY currency`, ...(unit ? [merchantId] : [merchantId, merchantId]));
   const splitRows = await q.all(`SELECT currency, amount, fee, refunded_amount, status, breakdown FROM payments
                                   WHERE merchant_id = ? AND breakdown IS NOT NULL AND status IN ('succeeded','partially_refunded','refunded')
-                                    AND paid_at >= ? AND paid_at < ?`, merchantId, from, to);
+                                    AND paid_at >= ? AND paid_at < ?${ps.sql}`, merchantId, from, to, ...ps.args);
+  // Répartition vendeurs / plateforme : propre au compte principal (un service ne détient jamais l'argent des vendeurs).
   const revenue = {};
-  for (const c of config.currencies) revenue[c] = await revenueState(merchantId, c);
+  for (const c of config.currencies) {
+    revenue[c] = unit && unit !== 'main'
+      ? { currency: c, has_split: false, balance: Number(wallets.find((w) => w.currency === c)?.balance || 0), seller_due: 0, available: Number(wallets.find((w) => w.currency === c)?.balance || 0) }
+      : await revenueState(merchantId, c);
+  }
 
   const currencies = config.currencies.map((currency) => {
     const pd = paid.find((r) => r.currency === currency) || { n: 0, gross: 0, fees: 0 };
@@ -264,21 +302,22 @@ const toCsv = (head, rows) => '﻿' + [head, ...rows].map((r) => r.map(cell).joi
 
 export function paymentsCsv(list) {
   return toCsv(
-    ['Date', 'Référence Pay243', 'Référence marchand', 'N° de vente / commande', 'Description', 'Statut', 'Moyen', 'Opérateur', 'Payeur', 'Téléphone', 'Devise', 'Montant', 'Frais', 'Net', 'Remboursé', 'Part vendeurs', 'Dont réservé', 'Revenu plateforme', 'Payé le', 'Créé le'],
+    ['Date', 'Référence Pay243', 'Référence marchand', 'N° de vente / commande', 'Description', 'Statut', 'Moyen', 'Opérateur', 'Payeur', 'Téléphone', 'Devise', 'Montant', 'Frais', 'Net', 'Remboursé', 'Part vendeurs', 'Dont réservé', 'Revenu plateforme', 'Payé le', 'Créé le', 'Service'],
     list.map((p) => [
       p.paid_at || p.created_at, p.id, p.reference, (p.order_refs || []).join(', '), p.description, p.status, p.method,
       p.payer?.operator, p.payer?.name, p.payer?.phone, p.currency, dec(p.amount), dec(p.fee), dec(p.net), dec(p.refunded_amount),
-      dec(p.split?.seller_total), dec(p.split?.seller_due), dec(p.split?.platform_net), p.paid_at, p.created_at,
+      dec(p.split?.seller_total), dec(p.split?.seller_due), dec(p.split?.platform_net), p.paid_at, p.created_at, p.unit?.name || 'Compte principal',
     ]),
   );
 }
 
 export function outflowsCsv(list) {
   return toCsv(
-    ['Date', 'Référence Pay243', 'Type', 'Statut', 'Moyen', 'Opérateur', 'Téléphone', 'Devise', 'Montant', 'Frais', 'Total débité', 'Paiement lié', 'Référence marchand', 'N° de vente / commande', 'Motif', 'Réf. opérateur', 'Échec'],
+    ['Date', 'Référence Pay243', 'Type', 'Statut', 'Moyen', 'Opérateur', 'Téléphone', 'Devise', 'Montant', 'Frais', 'Total débité', 'Paiement lié', 'Référence marchand', 'N° de vente / commande', 'Motif', 'Réf. opérateur', 'Échec', 'Service'],
     list.map((o) => [
       o.created_at, o.id, o.kind, o.status, o.method, o.operator, o.phone, o.currency, dec(o.amount), dec(o.fee), dec(o.total),
       o.payment?.id, o.payment?.reference, (o.payment?.order_refs || []).join(', '), o.reason || o.description, o.provider_ref, o.failure_reason,
+      o.unit?.name || 'Compte principal',
     ]),
   );
 }
