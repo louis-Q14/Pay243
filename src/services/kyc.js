@@ -198,6 +198,10 @@ export async function adminView(s) {
     ...serializeSubmission(s, { admin: true }),
     user: { id: u.id, full_name: u.full_name, email: u.email, account_type: u.account_type, phone: u.phone, kyc_level: u.kyc_level, status: u.status, created_at: u.created_at },
     files,
+    // Compte entreprise : le document RCCM est contrôlé avec la pièce d'identité du titulaire.
+    business_document: u.account_type === 'business'
+      ? (await q.get("SELECT id, mime, size, created_at FROM business_documents WHERE user_id=? AND kind='rccm' ORDER BY created_at DESC LIMIT 1", u.id)) || null
+      : null,
     duplicates: await duplicatesOf(s),
     previous_submissions: history,
   };

@@ -4,8 +4,10 @@ import { actorLabel, can, requireStaff } from '../staff.js';
 import { config } from '../config.js';
 import { rateLimit } from '../middleware.js';
 import {
-  approve, adminView, audit, getSubmission, listSubmissions, readSubmissionFile, reject, statusFor, submit, uploadFile,
+  approve, adminView, audit, getSubmission, listSubmissions, readDecrypted, readSubmissionFile, reject, statusFor, submit, uploadFile,
 } from '../services/kyc.js';
+import { businessDocumentDir } from '../services/accountSecurity.js';
+import { q } from '../db.js';
 import { HttpError } from '../util.js';
 
 // =====================================================================
@@ -55,6 +57,18 @@ adminRouter.get('/admin/kyc/submissions/:id/files/:kind', can('kyc.view'), async
   await audit(actorLabel(req.admin), 'kyc.view_file', s.id, { kind: req.params.kind }, req.ip);
   res.set({ 'Content-Type': f.mime, 'Cache-Control': 'no-store', 'Content-Disposition': 'inline' });
   res.send(f.data);
+});
+
+/** Document RCCM du compte entreprise qui a fait la demande (contrôle des pièces au même endroit). */
+adminRouter.get('/admin/kyc/submissions/:id/business-document', can('kyc.view'), async (req, res) => {
+  const s = await ownSubmission(req);
+  const doc = await q.get("SELECT * FROM business_documents WHERE user_id=? AND kind='rccm' ORDER BY created_at DESC LIMIT 1", s.user_id);
+  if (!doc) throw new HttpError(404, 'document_not_found', 'Aucun document RCCM pour ce compte.');
+  const data = readDecrypted(doc.storage_key, `${s.user_id}:rccm`, businessDocumentDir());
+  await audit(actorLabel(req.admin), 'kyc.view_file', s.id, { kind: 'rccm' }, req.ip);
+  const ext = doc.mime === 'application/pdf' ? 'pdf' : doc.mime.split('/')[1];
+  res.set({ 'Content-Type': doc.mime, 'Cache-Control': 'private, no-store', 'Content-Security-Policy': "default-src 'none'; sandbox", 'Content-Disposition': `inline; filename="rccm-${s.user_id}.${ext}"` });
+  res.send(data);
 });
 
 adminRouter.post('/admin/kyc/submissions/:id/approve', can('kyc.review'), async (req, res) => {

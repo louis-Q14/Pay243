@@ -125,6 +125,8 @@
   .docs { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
   .docs figure { margin: 0; border-radius: 10px; overflow: hidden; background: var(--side); }
   .docs img { width: 100%; height: 220px; object-fit: contain; display: block; cursor: zoom-in; }
+  .docs .doc-file > div { height: 220px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; text-align: center; }
+  .docs .doc-file b { font-size: 20px; letter-spacing: .08em; color: var(--muted); }
   .docs figcaption { background: var(--soft); padding: 6px 10px; font-size: 12px; font-weight: 600; color: var(--muted); border: 1px solid var(--line); border-top: 0; }
   .settings-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
   .setting { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
@@ -988,6 +990,16 @@ async function renderMerchants() {
 // =====================================================================
 const KIND = { id_front: 'Recto', id_back: 'Verso', selfie: 'Selfie' };
 let KYC_STATUS = 'pending'; let KYC_CURRENT = null;
+/** Document RCCM d'un compte entreprise, à côté des pièces d'identité (image affichée, PDF ouvert dans un onglet). */
+function rccmFigure(s) {
+  if (s.user.account_type !== 'business') return '';
+  const b = s.business_document;
+  if (!b) return '<figure class="doc-file"><div><span class="pill warn">Non envoyé</span><p class="muted">Le compte n’a pas encore envoyé son document RCCM.</p></div><figcaption>Document RCCM</figcaption></figure>';
+  const cap = `Document RCCM · ${Math.round(b.size / 1024)} Ko · reçu le ${dt(b.created_at)}`;
+  return b.mime === 'application/pdf'
+    ? `<figure class="doc-file"><div><b>PDF</b><button class="btn light sm" id="k-rccm" type="button">Ouvrir le document</button></div><figcaption>${cap}</figcaption></figure>`
+    : `<figure><img data-kind="rccm" alt="Document RCCM"><figcaption>${cap}</figcaption></figure>`;
+}
 async function renderKyc() {
   $('#view').innerHTML = `<div class="toolbar">${[['pending', 'À examiner'], ['approved', 'Validées'], ['rejected', 'Refusées']].map(([k, v]) => `<button class="btn ${k === KYC_STATUS ? '' : 'light'} sm" data-ks="${k}">${v}</button>`).join('')}</div>
     <div class="split"><div class="card"><h2 id="kyc-title">Demandes</h2><ul class="list" id="kyc-list"></ul></div><div id="kyc-detail"><div class="card muted">Sélectionnez une demande.</div></div></div>`;
@@ -1016,15 +1028,17 @@ async function openKyc(id) {
         <dt>Demande reçue le</dt><dd>${dt(s.created_at)}</dd>
         ${s.reviewer ? `<dt>Traitée par</dt><dd>${esc(s.reviewer)} le ${dt(s.reviewed_at)}</dd>` : ''}${s.review_note ? `<dt>Note</dt><dd>${esc(s.review_note)}</dd>` : ''}
       </dl></div>
-    <div class="card"><h2>Documents</h2><div class="docs" id="docs">${s.files.map((f) => `<figure><img data-kind="${f.kind}" alt="${KIND[f.kind]}"><figcaption>${KIND[f.kind]} · ${Math.round(f.size / 1024)} Ko</figcaption></figure>`).join('')}</div>
-      <p class="muted">Contrôles : visage identique au selfie, nom identique au compte, pièce ni expirée ni retouchée, âge cohérent.</p></div>
+    <div class="card"><h2>Documents</h2><div class="docs" id="docs">${s.files.map((f) => `<figure><img data-kind="${f.kind}" alt="${KIND[f.kind]}"><figcaption>${KIND[f.kind]} · ${Math.round(f.size / 1024)} Ko</figcaption></figure>`).join('')}${rccmFigure(s)}</div>
+      <p class="muted">Contrôles : visage identique au selfie, nom identique au compte, pièce ni expirée ni retouchée, âge cohérent.${s.user.account_type === 'business' ? ' Entreprise : raison sociale et n° RCCM du document identiques à ceux du compte, titulaire identique à la pièce.' : ''}</p></div>
     ${s.status === 'pending' && can('kyc.review') ? `<div class="card"><h2>Décision</h2>
       <label>Note interne / motif du refus (le motif est envoyé à l'utilisateur)</label><textarea id="k-note" maxlength="300"></textarea>
       <div class="actions" style="margin-top:8px">${['Photo floue ou illisible', 'Pièce expirée', 'Le selfie ne correspond pas à la pièce', 'Le nom ne correspond pas au compte'].map((r) => `<button class="btn light sm" data-reason="${esc(r)}">${esc(r)}</button>`).join('')}</div>
       ${d.same_document_number.some((x) => x.status === 'approved') ? '<label class="switch" style="margin-top:12px"><input type="checkbox" id="k-override"> Passer outre le doublon (note justificative obligatoire)</label>' : ''}
       <div class="actions" style="margin-top:14px"><button class="btn ok" id="k-approve">Valider et activer le compte</button><button class="btn danger" id="k-reject">Refuser</button></div></div>` : ''}`;
+  const rccm = `/kyc/submissions/${id}/business-document`;
+  $('#k-rccm')?.addEventListener('click', () => image(rccm).then((u) => window.open(u, '_blank', 'noopener')).catch(() => toast('Document RCCM indisponible.', true)));
   for (const img of $$('#docs img')) {
-    image(`/kyc/submissions/${id}/files/${img.dataset.kind}`).then((u) => { img.src = u; }).catch(() => { img.alt = 'Image indisponible'; });
+    image(img.dataset.kind === 'rccm' ? rccm : `/kyc/submissions/${id}/files/${img.dataset.kind}`).then((u) => { img.src = u; }).catch(() => { img.alt = 'Image indisponible'; });
     img.onclick = () => { $('#zoom').innerHTML = `<img src="${img.src}" alt="">`; $('#zoom').hidden = false; };
   }
   $$('[data-reason]').forEach((b) => b.onclick = () => { $('#k-note').value = b.dataset.reason; });
