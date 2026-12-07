@@ -1030,6 +1030,20 @@ test('compte entreprise : relevés et export couvrent les opérations du compte 
   assert.ok(months.length >= 1 && months[0].count >= 5, `GET /v1/me/statements (src/routes/settings.js) doit lire accountWalletIds(req.user) : ${JSON.stringify(months)}`);
   const exp = await api('GET', '/v1/me/export', { token: state.ruth });
   assert.ok(exp.body.transactions.length >= 5);
+
+  // Montant net (userTransactions, src/routes/settings.js) : ce qui entre ou sort réellement du compte.
+  const out = exp.body.transactions.find((t) => t.direction === 'debit' && t.method === 'mobile_money' && t.fee > 0);
+  assert.equal(out.net, -(out.amount + out.fee), 'retrait : montant + frais');
+  const conv = exp.body.transactions.find((t) => t.type === 'conversion');
+  assert.ok(conv.net < 0 && conv.net >= -(conv.amount + conv.fee), 'conversion : net dans la devise débitée seulement');
+  const paid = (await api('GET', '/v1/me/export', { token: state.alice })).body.transactions
+    .find((t) => t.type === 'payment' && t.direction === 'credit' && t.payment_id === state.ruthPayment);
+  assert.equal(paid.net, paid.amount - (paid.metadata.protection_fee || 0) - paid.fee, 'paiement reçu : prix moins commission');
+  const month = paid.created_at.slice(0, 7);
+  const csv = await (await fetch(`${base}/v1/me/statements/${month}`, { headers: { Authorization: `Bearer ${state.alice}` } })).text();
+  assert.match(csv.split('\r\n')[0], /;Frais;Net$/);
+  const line = csv.split('\r\n').find((l) => l.includes(paid.id));
+  assert.ok(line.endsWith(';' + (paid.net / 100).toFixed(2).replace('.', ',')), `relevé : colonne Net du paiement reçu (${line})`);
 });
 
 // ---------------- Comptes bancaires (paramètres) ----------------

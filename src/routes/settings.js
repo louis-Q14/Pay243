@@ -442,7 +442,15 @@ async function userTransactions(user, { from, to } = {}) {
     `SELECT * FROM transactions WHERE (from_wallet IN (${marks}) OR to_wallet IN (${marks}))${range} ORDER BY created_at ASC`,
     ...ids, ...ids, ...(from ? [from, to] : []),
   );
-  return rows.map((t) => serializeTxn(t, ids));
+  // Net pour le compte : somme des écritures du grand livre sur ses wallets, dans la devise de l'opération
+  // (paiement reçu : prix moins commission ; envoi : montant plus frais ; échec remboursé : 0). Rien d'écrit encore : null.
+  const nets = new Map((await q.all(
+    `SELECT le.txn_id, SUM(le.amount)::bigint AS net FROM ledger_entries le
+       JOIN wallets w ON w.id = le.wallet_id JOIN transactions t ON t.id = le.txn_id
+      WHERE le.wallet_id IN (${marks}) AND w.currency = t.currency${range.replace(/created_at/g, 't.created_at')}
+      GROUP BY le.txn_id`, ...ids, ...(from ? [from, to] : []),
+  )).map((r) => [r.txn_id, Number(r.net)]));
+  return rows.map((t) => ({ ...serializeTxn(t, ids), net: nets.has(t.id) ? nets.get(t.id) : null }));
 }
 
 /** Export de toutes les données personnelles (droit d'accès et de portabilité). */
@@ -490,10 +498,12 @@ settingsRouter.get('/me/statements/:month', async (req, res) => {
     return /[;"\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
   };
   const amount = (minor, dir) => `${dir === 'debit' ? '-' : ''}${(minor / 100).toFixed(2).replace('.', ',')}`;
-  const lines = [['Date', 'Référence', 'Type', 'Description', 'Contrepartie', 'Statut', 'Devise', 'Montant', 'Frais'].join(';')];
+  // Net : ce qui est réellement entré (+) ou sorti (−) du compte, frais et commission compris.
+  const signed = (minor) => (minor == null ? '' : (minor / 100).toFixed(2).replace('.', ','));
+  const lines = [['Date', 'Référence', 'Type', 'Description', 'Contrepartie', 'Statut', 'Devise', 'Montant', 'Frais', 'Net'].join(';')];
   for (const t of txns) {
     const texts = [date.format(new Date(t.created_at)), t.id, t.type, t.description, t.counterparty, t.status, t.currency].map((v) => cell(v));
-    const nums = [amount(t.amount, t.direction), t.fee ? amount(t.fee, 'debit') : ''].map((v) => cell(v, false));
+    const nums = [amount(t.amount, t.direction), t.fee ? amount(t.fee, 'debit') : '', signed(t.net)].map((v) => cell(v, false));
     lines.push([...texts, ...nums].join(';'));
   }
   res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="releve-pay243-${req.params.month}.csv"` });
