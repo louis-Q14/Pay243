@@ -919,8 +919,10 @@ async function loadHistory() {
 }
 /** Une ligne du carnet : l'heure seule, le jour est déjà dans l'intitulé au-dessus. */
 let PROTECTION = null;
-/** Montant vu par ce compte : un marchand ne reçoit pas la protection des achats payée en plus par l'acheteur. */
-const seenAmount = (x) => (x.type === 'payment' && x.direction === 'credit' ? x.amount - (Number(x.metadata?.protection_fee) || 0) : x.amount);
+/** Prix payé à un marchand : le montant encaissé sans la protection des achats payée en plus par l'acheteur. */
+const paidPrice = (x) => x.amount - (Number(x.metadata?.protection_fee) || 0);
+/** Montant vu par ce compte : un marchand reçoit le net, prix moins sa commission Pay243 (ni la protection, ni la commission ne lui reviennent). */
+const seenAmount = (x) => (x.type === 'payment' && x.direction === 'credit' ? paidPrice(x) - (Number(x.fee) || 0) : x.amount);
 function histRow(x) {
   const who = x.type === 'transfer' ? transferPeer(x) : x.counterparty || x.description;
   const amount = x.type === 'conversion'
@@ -969,9 +971,13 @@ function openTxn(id) {
       row('Prix', esc(fmt(x.amount - prot, x.currency)));
       row('Protection des achats', `${esc(fmt(prot, x.currency))} · <a href="/legal#protection">en savoir plus</a>`);
       row('Total débité', `<b>${esc(fmt(x.amount, x.currency))}</b>`);
+    } else if (x.type === 'payment' && x.direction === 'credit') {
+      row('Montant payé', esc(fmt(paidPrice(x), x.currency)));
+      if (x.fee) row('Commission Pay243', esc(`−${fmt(x.fee, x.currency)}`));
+      row('Net reçu', `<b>${esc(fmt(seenAmount(x), x.currency))}</b>`);
     } else row('Montant', esc(fmt(seenAmount(x), x.currency)));
-    // Un paiement à un marchand : la commission (x.fee) est payée par le marchand, pas par l'acheteur.
-    if (x.fee && !(x.type === 'payment' && x.direction === 'debit')) {
+    // Un paiement à un marchand : la commission (x.fee) est payée par le marchand, pas par l'acheteur (côté marchand : détaillée ci-dessus).
+    if (x.fee && x.type !== 'payment') {
       row('Frais', esc(fmt(x.fee, x.currency)));
       if (x.direction === 'debit') row('Total débité', `<b>${esc(fmt(x.amount + x.fee, x.currency))}</b>`);
     }
