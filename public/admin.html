@@ -208,7 +208,8 @@
   .scan-box { position: relative; z-index: 1; margin-top: 18px; }
   .scan { position: relative; aspect-ratio: 1; background: #000; border: 1px solid var(--line-2); overflow: hidden; }
   .scan video { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .scan-frame { position: absolute; inset: 16%; border: 2px solid var(--gold); box-shadow: 0 0 0 999px rgba(0, 0, 0, .42); }
+  .scan-frame { position: absolute; inset: 12%; border: 2px solid var(--gold); box-shadow: 0 0 0 999px rgba(0, 0, 0, .42); transition: border-color .15s, inset .2s; }
+  .scan.hit .scan-frame { border-color: var(--ok, #3fb37f); inset: 10%; } /* badge lu : le cadre passe au vert */
   .scan-hint { margin: 8px 0 0; text-align: center; }
   .btn.full + .btn.full { margin-top: 10px; }
   .or-sep { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; margin: 22px 0 2px; color: var(--muted); font-size: 12px; }
@@ -369,27 +370,80 @@ const reasonField = (label = 'Motif (journalisé)') => ({ name: 'reason', label,
 // Le badge (QR code) est lu par la caméra ou dans une image, envoyé une fois au serveur et échangé contre une
 // session de 8 h au plus. Le navigateur ne garde que cette session, jamais le contenu du badge.
 const badgeErr = (m) => { $('#badge-err').hidden = !m; $('#badge-err').textContent = m || ''; };
-let SCAN = null; // { stream, timer }
+let SCAN = null; // { stream, video }
 let BUSY = false;
+let OPENING = false; // caméra en cours d'ouverture (pas de second flux)
 const canvas = document.createElement('canvas');
 const ctx2d = canvas.getContext('2d', { willReadFrequently: true });
-/** Cherche un QR code dans une image ou une vidéo, réduite à `max` pixels de côté. */
-function readQR(src, w, h, max) {
-  const k = Math.min(1, max / Math.max(w, h));
-  canvas.width = Math.round(w * k); canvas.height = Math.round(h * k);
-  ctx2d.drawImage(src, 0, 0, canvas.width, canvas.height);
+/** Cherche un QR code dans une zone (sx, sy, sw, sh) d'une image ou d'une vidéo, réduite à `max` pixels de côté (jsQR). */
+function readQR(src, w, h, max, { sx = 0, sy = 0, sw = w, sh = h, invert = 'attemptBoth' } = {}) {
+  const k = Math.min(1, max / Math.max(sw, sh));
+  canvas.width = Math.round(sw * k); canvas.height = Math.round(sh * k);
+  ctx2d.drawImage(src, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
   const img = ctx2d.getImageData(0, 0, canvas.width, canvas.height);
-  return window.jsQR?.(img.data, img.width, img.height, { inversionAttempts: 'attemptBoth' })?.data || null;
+  return window.jsQR?.(img.data, img.width, img.height, { inversionAttempts: invert })?.data || null;
+}
+// Lecteur natif du navigateur (Chrome, Edge, Android, Safari récent) : beaucoup plus rapide que jsQR, gardé en secours.
+let DETECTOR;
+async function nativeDetector() {
+  if (DETECTOR !== undefined) return DETECTOR;
+  try {
+    DETECTOR = 'BarcodeDetector' in window && (await window.BarcodeDetector.getSupportedFormats()).includes('qr_code')
+      ? new window.BarcodeDetector({ formats: ['qr_code'] }) : null;
+  } catch { DETECTOR = null; }
+  return DETECTOR;
+}
+// jsQR (secours) réussit selon la place du QR code dans la zone lue : chaque image essaie une zone et une échelle
+// différentes (cadre doré, carré visible, centre serré, image entière), soit tout le cycle en moins de 200 ms.
+const PASSES = [[0.76, 640], [1, 400], [0.5, 800], [0.76, 400], [1, 640], [0.6, 640], ['full', 800]];
+/** Une image de la caméra : lecteur natif du navigateur, sinon une passe jsQR. */
+async function readFrame(v, n) {
+  const det = await nativeDetector();
+  if (det) {
+    try { const codes = await det.detect(v); return codes.find((c) => c.rawValue)?.rawValue || null; } catch { DETECTOR = null; }
+  }
+  const w = v.videoWidth, h = v.videoHeight;
+  const [zone, max] = PASSES[n % PASSES.length];
+  if (zone === 'full') return readQR(v, w, h, max, { invert: 'attemptBoth' });
+  const s = Math.min(w, h) * zone; // carré centré : la partie visible à l'écran (object-fit: cover), ou son centre
+  return readQR(v, w, h, max, { sx: (w - s) / 2, sy: (h - s) / 2, sw: s, sh: s, invert: 'dontInvert' });
 }
 function stopScan() {
-  if (SCAN) { clearInterval(SCAN.timer); SCAN.stream.getTracks().forEach((t) => t.stop()); SCAN = null; }
+  if (SCAN) { SCAN.stream.getTracks().forEach((t) => t.stop()); SCAN = null; }
   $('#scan-video').srcObject = null;
+  $('#scan').classList.remove('hit');
   $('#scan').hidden = true; $('#scan-hint').hidden = true; $('#scan-stop').hidden = true; $('#scan-start').hidden = false;
 }
+/** Lit chaque nouvelle image de la caméra dès qu'elle arrive ; un QR code étranger est signalé sans couper la caméra. */
+function scanLoop(session) {
+  const v = session.video; let n = 0; let wrong = ''; let turn = 0;
+  // Prochaine image dès qu'elle arrive (requestVideoFrameCallback), avec une relance à 120 ms si le navigateur n'en signale pas.
+  const next = () => {
+    if (SCAN !== session) return;
+    const t = ++turn; const go = () => { if (t === turn) { turn++; tick(); } };
+    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(go); else requestAnimationFrame(go);
+    setTimeout(go, 120);
+  };
+  async function tick() {
+    if (SCAN !== session) return;
+    if (!BUSY && v.readyState >= 2 && v.videoWidth) {
+      const text = await readFrame(v, n++);
+      if (SCAN !== session) return;
+      if (text && /^P243B1\./.test(text)) {
+        $('#scan').classList.add('hit'); navigator.vibrate?.(60);
+        return badgeLogin(text);
+      }
+      if (text && text !== wrong) { wrong = text; badgeErr('Ce QR code n’est pas un badge d’accès Pay243.'); }
+    }
+    next();
+  }
+  next();
+}
 async function badgeLogin(text) {
-  stopScan();
-  if (!/^P243B1\./.test(text)) return badgeErr('Ce QR code n’est pas un badge d’accès Pay243.');
+  if (!/^P243B1\./.test(text)) { stopScan(); return badgeErr('Ce QR code n’est pas un badge d’accès Pay243.'); }
   if (BUSY) return; BUSY = true; badgeErr();
+  // Badge lu à la caméra : l'image se fige, cadre vert, le temps que le serveur vérifie le badge.
+  if (SCAN) { SCAN.video.pause(); $('#scan-hint').textContent = 'Badge lu, connexion…'; }
   $$('#scan-box button').forEach((b) => { b.disabled = true; });
   try {
     const r = await api('POST', '/auth/badge', { badge: text });
@@ -397,40 +451,57 @@ async function badgeLogin(text) {
   } catch (x) {
     TOKEN = null; try { sessionStorage.removeItem('pay243_admin'); } catch {}
     badgeErr(x.message);
-  } finally { BUSY = false; $$('#scan-box button').forEach((b) => { b.disabled = false; }); }
+  } finally {
+    stopScan(); $('#scan-hint').textContent = 'Placez le QR code du badge dans le cadre, il est lu automatiquement.';
+    BUSY = false; $$('#scan-box button').forEach((b) => { b.disabled = false; });
+  }
 }
 $('#scan-start').onclick = async () => {
   badgeErr();
-  if (!window.jsQR) return badgeErr('Le lecteur de QR code n’a pas pu être chargé. Rechargez la page.');
+  if (SCAN) return;
+  nativeDetector(); // préparé pendant l'ouverture de la caméra
+  if (!window.jsQR && !window.BarcodeDetector) return badgeErr('Le lecteur de QR code n’a pas pu être chargé. Rechargez la page.');
   if (!navigator.mediaDevices?.getUserMedia) return badgeErr('La caméra n’est pas disponible dans ce navigateur (une connexion https est nécessaire). Importez l’image du QR code.');
+  if (OPENING) return;
   let stream;
   try {
-    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+    OPENING = true;
+    stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: false });
   } catch (e) {
     return badgeErr(e.name === 'NotAllowedError' ? 'Accès à la caméra refusé. Autorisez la caméra pour ce site, ou importez l’image du QR code.'
       : e.name === 'NotFoundError' || e.name === 'OverconstrainedError' ? 'Aucune caméra détectée sur cet appareil. Importez l’image du QR code.'
       : 'Impossible d’ouvrir la caméra (elle est peut-être utilisée par une autre application). Importez l’image du QR code.');
-  }
-  const v = $('#scan-video'); v.srcObject = stream; await v.play().catch(() => {});
+  } finally { OPENING = false; }
+  if ($('#login').hidden || SCAN) { stream.getTracks().forEach((t) => t.stop()); return; } // connecté (ou caméra ouverte) entre-temps
+  // Mise au point continue quand la caméra la propose : le QR code reste net en l'approchant.
+  const track = stream.getVideoTracks()[0];
+  try { if (track.getCapabilities?.().focusMode?.includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch {}
+  const v = $('#scan-video'); v.srcObject = stream;
   $('#scan').hidden = false; $('#scan-hint').hidden = false; $('#scan-stop').hidden = false; $('#scan-start').hidden = true;
-  SCAN = { stream, timer: setInterval(() => {
-    if (!SCAN || v.readyState < 2 || !v.videoWidth) return;
-    const text = readQR(v, v.videoWidth, v.videoHeight, 720);
-    if (text) badgeLogin(text);
-  }, 180) };
+  await v.play().catch(() => {});
+  SCAN = { stream, video: v };
+  scanLoop(SCAN);
 };
+/** Caméra déjà autorisée pour ce site : elle s'ouvre seule sur l'écran de connexion, le badge est lu sans clic. */
+async function autoScan() {
+  try {
+    if ((await navigator.permissions?.query({ name: 'camera' }))?.state === 'granted' && !$('#login').hidden && !SCAN) $('#scan-start').click();
+  } catch { /* navigateur sans API de permissions : bouton « Scanner mon badge » */ }
+}
 $('#scan-stop').onclick = stopScan;
 $('#scan-import').onclick = () => { badgeErr(); $('#scan-file').click(); };
 $('#scan-file').onchange = async (e) => {
   const file = e.target.files[0]; e.target.value = '';
   if (!file) return;
-  if (!window.jsQR) return badgeErr('Le lecteur de QR code n’a pas pu être chargé. Rechargez la page.');
+  if (!window.jsQR && !window.BarcodeDetector) return badgeErr('Le lecteur de QR code n’a pas pu être chargé. Rechargez la page.');
   if (!file.type.startsWith('image/')) return badgeErr('Choisissez une image (photo ou capture d’écran du QR code).');
   const url = URL.createObjectURL(file);
   try {
     const img = new Image(); img.src = url; await img.decode();
     let text = null;
-    for (const max of [1200, 800, 2000, 500]) { text = readQR(img, img.naturalWidth, img.naturalHeight, max); if (text) break; }
+    const det = await nativeDetector();
+    if (det) { try { text = (await det.detect(img)).find((c) => c.rawValue)?.rawValue || null; } catch {} }
+    if (!text) for (const max of [1200, 800, 2000, 500]) { text = readQR(img, img.naturalWidth, img.naturalHeight, max); if (text) break; }
     if (!text) return badgeErr('Aucun QR code lisible dans cette image. Essayez une image plus nette, où le QR code est entier.');
     await badgeLogin(text);
   } catch { badgeErr('Image illisible. Essayez une capture d’écran au format PNG ou JPG.'); } finally { URL.revokeObjectURL(url); }
@@ -453,6 +524,7 @@ function setToken(t) { TOKEN = t; try { sessionStorage.setItem('pay243_admin', t
 function logout() {
   TOKEN = null; ME = null; freeBlobs(); stopScan(); try { sessionStorage.removeItem('pay243_admin'); } catch {}
   $('#shell').hidden = true; $('#login').hidden = false; badgeErr(); keyErr(); $('#l-key').value = ''; setTimeout(() => $('#scan-start').focus(), 30);
+  autoScan();
 }
 $('#logout').onclick = logout;
 
@@ -1354,7 +1426,7 @@ async function renderAudit() {
   await load();
 }
 
-if (TOKEN) start().catch(() => logout()); else setTimeout(() => $('#scan-start').focus(), 30);
+if (TOKEN) start().catch(() => logout()); else { setTimeout(() => $('#scan-start').focus(), 30); autoScan(); }
 </script>
 </body>
 </html>
