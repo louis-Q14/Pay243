@@ -146,7 +146,7 @@ async function load() {
 const PROT = () => P.customer?.protection_fee || 0;
 const TOTAL = () => P.amount + PROT();
 function header() {
-  return `<div class="sum"><div class="muted">Paiement à <b>${esc(P.merchant.name)}</b></div><div class="amt">${fmt(P.amount, P.currency)}</div>
+  return `<div class="sum"><div class="amt">${fmt(P.amount, P.currency)}</div>
     ${PROT() ? `<div class="muted">+ ${fmt(PROT(), P.currency)} de <a href="/legal#protection" target="_blank">Protection des achats Pay243</a> (${String(P.customer.protection_percent).replace('.', ',')} %) · total <b>${fmt(TOTAL(), P.currency)}</b></div>` : ''}
     ${P.description ? `<div class="muted">${esc(P.description)}</div>` : ''}${P.sandbox ? '<span class="pill">MODE TEST</span>' : ''}</div>`;
 }
