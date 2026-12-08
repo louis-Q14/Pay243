@@ -8,6 +8,15 @@
         "value": "plus jakarta sans",
         "createdAt": "2026-12-08T20:07:05.277Z",
         "reason": "user confirmed 2026-12-08: Pay243 brand interface font, see DESIGN.md Body Font"
+      },
+      {
+        "rule": "side-tab",
+        "value": "*",
+        "files": [
+          "public/checkout.html"
+        ],
+        "createdAt": "2026-12-08T22:08:13.085Z",
+        "reason": "Claude triage 2026-12-08: only candidate is .methods button.on box-shadow inset 0 0 0 1px, a full 4-side ring, not a one-side bar"
       }
     ]
   }
