@@ -92,8 +92,8 @@ async function listDevices(userId, currentDeviceId) {
 // ---------- Vue d'ensemble (une seule requête pour la page /settings) ----------
 settingsRouter.get('/me/settings', async (req, res) => {
   const u = req.user;
-  const mrow = await q.get('SELECT id, name, created_at, access_status, access_requested_at, access_decided_at, access_note FROM merchants WHERE owner_user_id=?', u.id);
-  const merchant = mrow ? { id: mrow.id, name: mrow.name, created_at: mrow.created_at, access: accessOf(mrow) } : null;
+  const mrow = await q.get('SELECT id, account_no, name, created_at, access_status, access_requested_at, access_decided_at, access_note FROM merchants WHERE owner_user_id=?', u.id);
+  const merchant = mrow ? { id: mrow.id, account_no: mrow.account_no, name: mrow.name, created_at: mrow.created_at, access: accessOf(mrow) } : null;
   const kyc = await q.get('SELECT status, document_type, created_at, review_note FROM kyc_submissions WHERE user_id=? ORDER BY created_at DESC LIMIT 1', u.id);
   res.json({
     user: serializeUser(u),
@@ -428,7 +428,7 @@ settingsRouter.post('/me/business', sensitive, async (req, res) => {
   res.json({
     user: serializeUser(await reload(u.id)),
     // L'espace marchand n'est pas encore activé : le titulaire en demande l'activation (Outils vendeur).
-    merchant: { id: merchant.id, name: merchant.name, access: accessOf(row) },
+    merchant: { id: merchant.id, account_no: row.account_no, name: merchant.name, access: accessOf(row) },
   });
 });
 

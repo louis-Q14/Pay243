@@ -646,9 +646,9 @@ function render() {
   $('#p-nat').textContent = regionName(u.nationality);
   $('#edit-nat').hidden = S.locked_fields.includes('nationality');
   $('#p-type').textContent = u.account_type === 'business' ? 'Entreprise' : 'Particulier';
-  $('#p-id').textContent = u.id;
+  $('#p-id').textContent = u.account_no || u.id;
   $('#merchant-id-row').hidden = !S.merchant;
-  if (S.merchant) $('#p-mid').textContent = S.merchant.id;
+  if (S.merchant) $('#p-mid').textContent = S.merchant.account_no || S.merchant.id;
   $('#add-id-doc').textContent = k.level >= 2 ? 'Pièce d\'identité vérifiée' : k.last_status === 'pending' ? 'Pièce d\'identité en cours d\'examen' : 'Ajouter une pièce d\'identité';
   $('#add-id-doc').disabled = k.level >= 2 || k.last_status === 'pending';
   $('#tile-business').hidden = u.account_type === 'business';
@@ -847,7 +847,7 @@ function becomeBusiness() {
   modal(`<h3>Passer à un compte entreprise</h3><p class="sub">Gardez votre wallet et votre historique. Vous pourrez ensuite demander l'activation d'un espace marchand : liens de paiement, API, webhooks.</p>
     <div class="f"><label>Nom de l'entreprise</label><input name="business_name" required maxlength="80" placeholder="Ex : Boutique Kin Mode" autocomplete="organization"></div>`, async (d) => {
     const r = await api('POST', '/v1/me/business', { business_name: d.business_name });
-    S.merchant = { id: r.merchant.id, name: r.merchant.name, access: r.merchant.access }; syncUser(r.user);
+    S.merchant = { id: r.merchant.id, account_no: r.merchant.account_no, name: r.merchant.name, access: r.merchant.access }; syncUser(r.user);
     closeModal(); toast('Compte entreprise prêt : demandez maintenant l\'activation de l\'espace marchand');
     showTab('vendeur');
   }, { submitLabel: 'Activer' });

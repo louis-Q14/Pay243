@@ -661,4 +661,28 @@ CREATE TABLE password_reset_links (
 CREATE INDEX idx_password_reset_links_user ON password_reset_links (user_id, created_at);
 `,
   },
+  {
+    version: 21,
+    name: 'numéros de compte lisibles : AAAAMMJJ|PAY243|NNNNNNNN-R# (utilisateurs) et AAAAMMJJ|MCH|NNNNNNNN-R# (marchands)',
+    // AAAAMMJJ : date d'inscription (heure de Kinshasa) ; NNNNNNNN : aléatoire ; R : rang d'enregistrement.
+    // Les comptes existants sont numérotés dans l'ordre d'inscription ; les séquences reprennent à la suite.
+    sql: `
+CREATE SEQUENCE user_account_seq;
+CREATE SEQUENCE merchant_account_seq;
+ALTER TABLE users ADD COLUMN account_no TEXT;
+ALTER TABLE merchants ADD COLUMN account_no TEXT;
+WITH r AS (SELECT id, created_at, ROW_NUMBER() OVER (ORDER BY created_at, id) AS n FROM users)
+UPDATE users SET account_no = to_char(substr(r.created_at, 1, 19)::timestamp + interval '1 hour', 'YYYYMMDD')
+  || '|PAY243|' || lpad(floor(random() * 100000000)::bigint::text, 8, '0') || '-' || r.n || '#'
+  FROM r WHERE r.id = users.id;
+WITH r AS (SELECT id, created_at, ROW_NUMBER() OVER (ORDER BY created_at, id) AS n FROM merchants)
+UPDATE merchants SET account_no = to_char(substr(r.created_at, 1, 19)::timestamp + interval '1 hour', 'YYYYMMDD')
+  || '|MCH|' || lpad(floor(random() * 100000000)::bigint::text, 8, '0') || '-' || r.n || '#'
+  FROM r WHERE r.id = merchants.id;
+SELECT setval('user_account_seq', (SELECT COUNT(*) FROM users) + 1, false);
+SELECT setval('merchant_account_seq', (SELECT COUNT(*) FROM merchants) + 1, false);
+CREATE UNIQUE INDEX uq_users_account_no ON users (account_no);
+CREATE UNIQUE INDEX uq_merchants_account_no ON merchants (account_no);
+`,
+  },
 ];

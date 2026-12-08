@@ -59,6 +59,7 @@ async function serializeMerchant(m, { withSecret = false } = {}) {
   const units = await q.all('SELECT id, name FROM merchant_units WHERE merchant_id=? AND archived_at IS NULL ORDER BY created_at', m.id);
   return {
     id: m.id,
+    account_no: m.account_no || null,
     object: 'merchant',
     name: m.name,
     business: businessProfileOf(m),

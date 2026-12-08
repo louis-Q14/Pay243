@@ -3,6 +3,7 @@ import { generateApiKey } from '../auth.js';
 import { config } from '../config.js';
 import { q } from '../db.js';
 import { HttpError, newId, now } from '../util.js';
+import { nextAccountNo } from './accountNumbers.js';
 
 /** Émet une nouvelle clé API (seul son hash est conservé) et renvoie la clé en clair, à afficher une fois. */
 export async function issueKey(merchantId, mode, unitId = null) {
@@ -98,10 +99,10 @@ export function assertMerchantEnabled(m) {
 export async function createMerchantAccount(userId, name, webhookUrl = null, profile = null) {
   const id = newId('mch');
   const p = profile || {};
-  await q.run(`INSERT INTO merchants (id, owner_user_id, name, webhook_url, webhook_secret, created_at,
+  await q.run(`INSERT INTO merchants (id, account_no, owner_user_id, name, webhook_url, webhook_secret, created_at,
                  rccm, address_line, city, country, contact_phone, contact_email, fax, website)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-    id, userId, String(name).trim(), webhookUrl, `whsec_${crypto.randomBytes(24).toString('base64url')}`, now(),
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    id, await nextAccountNo('merchant'), userId, String(name).trim(), webhookUrl, `whsec_${crypto.randomBytes(24).toString('base64url')}`, now(),
     p.rccm || null, p.address || null, p.city || null, p.country || null, p.phone || null, p.email || null, p.fax || null, p.website || null);
-  return { id };
+  return (await q.get('SELECT id, account_no FROM merchants WHERE id=?', id));
 }

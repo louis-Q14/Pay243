@@ -702,7 +702,7 @@ let USER_FILTER = { q: '', status: '', kyc: '', type: '', activation: '' };
 async function renderUsers() {
   $('#view').innerHTML = `
     <form class="toolbar" id="f-users">
-      <input name="q" placeholder="Nom, email, téléphone, @identifiant ou identifiant usr_…" value="${esc(USER_FILTER.q)}">
+      <input name="q" placeholder="Nom, email, téléphone, @identifiant ou n° de compte (…|PAY243|…)" value="${esc(USER_FILTER.q)}">
       <select name="status"><option value="">Tous les statuts</option><option value="active">Actifs</option><option value="suspended">Suspendus</option><option value="closed">Fermés</option></select>
       <select name="kyc"><option value="">Tous niveaux</option><option value="1">Niveau 1</option><option value="2">Niveau 2</option><option value="3">Niveau 3</option></select>
       <select name="type"><option value="">Tous types</option><option value="personal">Particuliers</option><option value="business">Entreprises</option></select>
@@ -719,7 +719,7 @@ async function loadUsers() {
   const qs = new URLSearchParams(Object.entries(USER_FILTER).filter(([, v]) => v));
   const r = await api('GET', '/users?' + qs);
   $('#users-list').innerHTML = r.data.length ? `<table><tbody>${r.data.map((u) => `<tr class="click" data-uid="${esc(u.id)}"><td><b>${esc(u.full_name)}</b> ${u.status !== 'active' ? pill(u.status) : ''}${u.status === 'active' && !u.activated ? ' <span class="pill warn">À activer</span>' : ''}${u.pin_locked ? ' <span class="pill warn">PIN bloqué</span>' : ''}
-      <div class="muted">${esc(u.email || u.phone || '')} · ${u.account_type === 'business' ? 'Entreprise' : 'Particulier'} · KYC ${u.kyc_level}</div></td></tr>`).join('')}</tbody></table>` : '<p class="muted">Aucun résultat.</p>';
+      <div class="muted">${esc(u.email || u.phone || '')} · ${u.account_type === 'business' ? 'Entreprise' : 'Particulier'} · KYC ${u.kyc_level}</div>${u.account_no ? `<div class="muted mono">${esc(u.account_no)}</div>` : ''}</td></tr>`).join('')}</tbody></table>` : '<p class="muted">Aucun résultat.</p>';
   $$('[data-uid]').forEach((r) => r.onclick = () => openUser(r.dataset.uid).catch((x) => toast(x.message, true)));
 }
 async function openUser(id) {
@@ -743,7 +743,8 @@ async function openUser(id) {
       ${u.status === 'suspended' ? `<div class="flag">Suspendu le ${dt(u.suspended_at)} — ${esc(u.suspended_reason || '')}</div>` : ''}
       ${u.status === 'closed' ? `<div class="flag">Compte fermé le ${dt(u.closed_at)}${u.full_name === 'Compte supprimé' ? ' — données personnelles effacées, historique financier conservé' : ''}</div>` : ''}
       <dl class="kv" style="margin-top:12px">
-        <dt>Identifiant</dt><dd class="mono">${esc(u.id)}</dd>
+        <dt>Identifiant</dt><dd class="mono">${esc(u.account_no || '—')}</dd>
+        <dt>Réf. technique</dt><dd class="mono muted">${esc(u.id)}</dd>
         <dt>Email</dt><dd>${esc(u.email || '—')} ${u.email ? (u.email_verified ? '<span class="pill ok">vérifié</span>' : '<span class="pill warn">non vérifié</span>') : ''}</dd>
         <dt>Téléphone</dt><dd>${esc(u.phone || '—')} ${u.phone ? (u.phone_verified ? '<span class="pill ok">vérifié</span>' : '<span class="pill warn">non vérifié</span>') : ''}</dd>
         <dt>Identifiant @</dt><dd>${u.handle ? '@' + esc(u.handle) : '—'}</dd>
@@ -756,7 +757,7 @@ async function openUser(id) {
         <dt>Questions de sécurité</dt><dd>${d.security_questions_set ? '<span class="pill ok">enregistrées</span>' : '<span class="pill warn">à compléter</span>'}</dd>
         <dt>Contact d’urgence</dt><dd>${d.emergency_contact ? `<b>${esc(d.emergency_contact.full_name)}</b> (${esc(d.emergency_contact.relation)}) · ${esc(d.emergency_contact.phone)} · ${esc(d.emergency_contact.email)}<div class="muted">${esc(d.emergency_contact.address)}</div>` : '<span class="pill warn">à compléter</span>'}</dd>
         ${u.account_type === 'business' ? `<dt>Document RCCM</dt><dd>${d.business_document ? `<button class="lk" id="u-rccm">Voir le document</button> <span class="muted">reçu le ${dt(d.business_document.created_at)}</span>` : '<span class="pill warn">à envoyer</span>'}</dd>` : ''}
-        ${d.merchant ? `<dt>Espace marchand</dt><dd>${esc(d.merchant.name)} <span class="mono muted">${esc(d.merchant.id)}</span> ${accessPill(d.merchant.access?.status)} ${d.merchant.suspended_at ? '<span class="pill err">suspendu</span>' : ''}${can('merchants.view') ? ' <button class="lk" id="u-merchant">Gérer</button>' : ''}</dd>` : ''}
+        ${d.merchant ? `<dt>Espace marchand</dt><dd>${esc(d.merchant.name)} <span class="mono muted" title="${esc(d.merchant.id)}">${esc(d.merchant.account_no || d.merchant.id)}</span> ${accessPill(d.merchant.access?.status)} ${d.merchant.suspended_at ? '<span class="pill err">suspendu</span>' : ''}${can('merchants.view') ? ' <button class="lk" id="u-merchant">Gérer</button>' : ''}</dd>` : ''}
         ${d.merchant?.business ? (() => { const b = d.merchant.business; return `<dt>RCCM</dt><dd class="mono">${esc(b.rccm || '—')}</dd>
           <dt>Adresse entreprise</dt><dd>${esc([b.address, b.city, b.country].filter(Boolean).join(', ') || '—')}</dd>
           <dt>Contact entreprise</dt><dd>${esc(b.phone || '—')}${b.email ? ' · ' + esc(b.email) : ''}${b.fax ? ' · fax ' + esc(b.fax) : ''}</dd>
@@ -772,7 +773,7 @@ async function openUser(id) {
       ${d.notes.length ? `<ul class="list" style="margin-top:12px">${d.notes.map((n) => `<li style="display:block"><div style="white-space:pre-wrap">${esc(n.body)}</div><div class="muted">${esc(n.author)} · ${dt(n.created_at)}</div></li>`).join('')}</ul>` : '<p class="muted" style="margin-top:10px">Aucune note.</p>'}</div>` : ''}
     ${d.kyc_submissions.length ? `<div class="card"><h2>Vérifications d'identité</h2><ul class="list">${d.kyc_submissions.map((k) => `<li><span>${pill(k.status)} ${esc(k.document_type)}</span><span class="muted">${dt(k.created_at)}${k.reviewer ? ' · ' + esc(k.reviewer) : ''}${k.review_note ? ' · ' + esc(k.review_note) : ''}</span></li>`).join('')}</ul></div>` : ''}`;
   const after = async (msg) => { toast(msg); await loadUsers(); await openUser(id); };
-  $('#u-merchant')?.addEventListener('click', () => { M_FILTER = { q: d.merchant.id, access: '' }; go('merchants'); });
+  $('#u-merchant')?.addEventListener('click', () => { M_FILTER = { q: d.merchant.account_no || d.merchant.id, access: '' }; go('merchants'); });
   $('#u-rccm')?.addEventListener('click', async () => {
     try {
       const r = await fetch(`/v1/admin/users/${id}/business-document`, { headers: { Authorization: 'Bearer ' + TOKEN } });
@@ -943,7 +944,7 @@ const accessPill = (s) => (s ? `<span class="pill ${ACCESS[s]?.[1] || ''}">${esc
 let M_FILTER = { q: '', access: '' };
 async function renderMerchants() {
   $('#view').innerHTML = `<p class="muted" style="margin:-6px 0 14px">L'espace marchand (encaissements, liens de paiement, clés API) est réservé aux comptes entreprise et n'est ouvert qu'après activation par l'équipe, sur demande du titulaire.</p>
-    <form class="toolbar" id="f-m"><input name="q" placeholder="Nom commercial, email du titulaire ou identifiant mch_…" value="${esc(M_FILTER.q)}">
+    <form class="toolbar" id="f-m"><input name="q" placeholder="Nom commercial, email du titulaire ou n° marchand (…|MCH|…)" value="${esc(M_FILTER.q)}">
       <select name="access"><option value="">Tous les espaces</option><option value="requested">Demandes en attente</option><option value="enabled">Activés</option><option value="none">Non demandés</option><option value="rejected">Refusés</option><option value="disabled">Désactivés</option></select>
       <button class="btn">Rechercher</button></form><div class="card tbl" id="m-list"></div>`;
   $('#f-m').access.value = M_FILTER.access;
@@ -952,7 +953,7 @@ async function renderMerchants() {
     badge('merchants', r.summary.requested);
     const manage = can('merchants.manage');
     $('#m-list').innerHTML = r.data.length ? `<table class="m-tbl"><thead><tr><th>Marchand</th><th>Titulaire</th><th>Accès</th><th class="num">Soldes</th><th>Clés · paiements</th><th></th></tr></thead><tbody>${r.data.map((m) => `<tr>
-      <td><b>${esc(m.name)}</b> ${m.suspended_at ? '<span class="pill err">suspendu</span>' : ''}<div class="muted mono">${esc(m.id)}</div><div class="muted">créé le ${dt(m.created_at)}</div></td>
+      <td><b>${esc(m.name)}</b> ${m.suspended_at ? '<span class="pill err">suspendu</span>' : ''}<div class="muted mono" title="${esc(m.id)}">${esc(m.account_no || m.id)}</div><div class="muted">créé le ${dt(m.created_at)}</div></td>
       <td>${esc(m.owner_name)}<div class="muted">${esc(m.owner_email || '')}</div><div class="muted">${m.owner_account_type === 'business' ? 'Compte entreprise' : '<b style="color:var(--err)">Compte particulier</b>'} · ${m.owner_activated ? 'identité vérifiée' : '<span style="color:var(--warn)">identité non vérifiée</span>'}</div></td>
       <td class="wrap">${accessPill(m.access_status)}${m.access_status === 'requested' ? `<div class="muted">demandé le ${dt(m.access_requested_at)}</div>` : m.access_decided_at ? `<div class="muted">le ${dt(m.access_decided_at)}</div>` : ''}${m.access_request ? `<div style="margin-top:4px;font-size:13px;max-width:280px;white-space:pre-wrap;overflow-wrap:anywhere">« ${esc(m.access_request)} »</div>` : ''}${m.access_note && m.access_status !== 'enabled' ? `<div class="muted">Motif : ${esc(m.access_note)}</div>` : ''}</td>
       <td class="num">${m.balances.map((b) => fmt(b.balance, b.currency)).join('<br>') || '—'}</td>

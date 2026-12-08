@@ -81,7 +81,7 @@ backofficeRouter.get('/admin/dashboard', can('dashboard.view'), async (_req, res
 //  Utilisateurs
 // =====================================================================
 const userRow = (u) => ({
-  id: u.id, full_name: u.full_name, email: u.email, phone: u.phone, handle: u.handle, account_type: u.account_type,
+  id: u.id, account_no: u.account_no || null, full_name: u.full_name, email: u.email, phone: u.phone, handle: u.handle, account_type: u.account_type,
   kyc_level: u.kyc_level, status: u.status, activated: !!u.activated_at, activated_at: u.activated_at, pin_locked: u.pin_failures >= 5, created_at: u.created_at,
   suspended_reason: u.suspended_reason, suspended_at: u.suspended_at, closed_at: u.closed_at,
 });
@@ -91,9 +91,9 @@ backofficeRouter.get('/admin/users', can('users.view'), async (req, res) => {
   const status = String(req.query.status || '');
   const where = []; const args = [];
   if (term) {
-    where.push('(id = ? OR email ILIKE ? OR phone LIKE ? OR full_name ILIKE ? OR handle ILIKE ?)');
+    where.push('(id = ? OR account_no ILIKE ? OR email ILIKE ? OR phone LIKE ? OR full_name ILIKE ? OR handle ILIKE ?)');
     const like = `%${term.replace(/[%_]/g, '\\$&')}%`;
-    args.push(term, like, `%${term.replace(/\D/g, '') || term}%`, like, `%${term.replace(/^@/, '')}%`);
+    args.push(term, like, like, `%${term.replace(/\D/g, '') || term}%`, like, `%${term.replace(/^@/, '')}%`);
   }
   if (['active', 'suspended', 'closed'].includes(status)) { where.push('status = ?'); args.push(status); }
   if (req.query.kyc) { where.push('kyc_level = ?'); args.push(Number(req.query.kyc)); }
@@ -115,7 +115,7 @@ backofficeRouter.get('/admin/users/:id', can('users.view'), async (req, res) => 
   const u = await findUser(req.params.id);
   const wallets = await q.all("SELECT id, currency, balance FROM wallets WHERE owner_type='user' AND owner_id=? ORDER BY currency", u.id);
   const merchantRow = await q.get('SELECT * FROM merchants WHERE owner_user_id=?', u.id);
-  const merchant = merchantRow ? { id: merchantRow.id, name: merchantRow.name, created_at: merchantRow.created_at, suspended_at: merchantRow.suspended_at, access: { ...accessOf(merchantRow), request: merchantRow.access_request || null, note: merchantRow.access_note || null }, business: businessProfileOf(merchantRow) } : null;
+  const merchant = merchantRow ? { id: merchantRow.id, account_no: merchantRow.account_no || null, name: merchantRow.name, created_at: merchantRow.created_at, suspended_at: merchantRow.suspended_at, access: { ...accessOf(merchantRow), request: merchantRow.access_request || null, note: merchantRow.access_note || null }, business: businessProfileOf(merchantRow) } : null;
   // Les ventes sont créditées sur le solde marchand : il fait partie de l'argent du titulaire.
   const merchantWallets = merchant ? await q.all("SELECT id, currency, balance FROM wallets WHERE owner_type='merchant' AND owner_id=? ORDER BY currency", merchant.id) : [];
   // Services (sous-comptes) de l'entreprise : leurs soldes font aussi partie de l'argent du titulaire.
@@ -563,13 +563,13 @@ backofficeRouter.get('/admin/commissions', can('commissions.view'), async (req, 
 // =====================================================================
 backofficeRouter.get('/admin/merchants', can('merchants.view'), async (req, res) => {
   const term = String(req.query.q || '').trim();
-  const like = `%${term}%`;
+  const like = `%${term.replace(/[%_]/g, '\\$&')}%`;
   const access = ACCESS_LABELS[req.query.access] ? String(req.query.access) : null;
   const where = []; const args = [];
-  if (term) { where.push('(m.id = ? OR m.name ILIKE ? OR u.email ILIKE ?)'); args.push(term, like, like); }
+  if (term) { where.push('(m.id = ? OR m.account_no ILIKE ? OR m.name ILIKE ? OR u.email ILIKE ?)'); args.push(term, like, like, like); }
   if (access) { where.push('m.access_status = ?'); args.push(access); }
   const rows = await q.all(`
-    SELECT m.id, m.name, m.webhook_url, m.created_at, m.suspended_at, m.access_status, m.access_requested_at, m.access_request, m.access_decided_at, m.access_note,
+    SELECT m.id, m.account_no, m.name, m.webhook_url, m.created_at, m.suspended_at, m.access_status, m.access_requested_at, m.access_request, m.access_decided_at, m.access_note,
       u.id AS owner_id, u.full_name AS owner_name, u.email AS owner_email, u.account_type AS owner_account_type, u.activated_at AS owner_activated_at,
       (SELECT COUNT(*)::int FROM api_keys k WHERE k.merchant_id=m.id AND k.revoked_at IS NULL) AS active_keys,
       (SELECT COUNT(*)::int FROM payments p WHERE p.merchant_id=m.id AND p.status='succeeded') AS paid_payments

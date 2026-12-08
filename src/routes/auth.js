@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { nextAccountNo } from '../services/accountNumbers.js';
 import { SECURITY_QUESTIONS, answersMatch, missingOf, parseEmergencyContact, parseSecurityQuestions, questionsOf } from '../services/accountSecurity.js';
 import { assertNewPassword, assertNewPin, hashSecret, requireUser, signToken, verificationStatus, verifySecret } from '../auth.js';
 import { config } from '../config.js';
@@ -34,6 +35,7 @@ export const ACCOUNT_TYPES = ['personal', 'business'];
 export function serializeUser(u) {
   return {
     id: u.id,
+    account_no: u.account_no || null,
     object: 'user',
     account_type: u.account_type,
     email: u.email,
@@ -112,9 +114,9 @@ authRouter.post('/auth/register', limiter, async (req, res) => {
   let merchant = null;
   try {
     merchant = await tx(async () => {
-      await q.run(`INSERT INTO users (id, account_type, email, email_verified_at, phone, full_name, password_hash, pin_hash, security_questions, emergency_contact, created_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-      id, account_type, e, now(), p, String(full_name).trim(), passwordHash, pinHash, securityQuestions, emergencyContact, now());
+      await q.run(`INSERT INTO users (id, account_no, account_type, email, email_verified_at, phone, full_name, password_hash, pin_hash, security_questions, emergency_contact, created_at)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
+      id, await nextAccountNo('user'), account_type, e, now(), p, String(full_name).trim(), passwordHash, pinHash, securityQuestions, emergencyContact, now());
       await getWallet('user', id, 'CDF');
       await getWallet('user', id, 'USD');
       await trustDevice(id, deviceHash, device_label);
@@ -132,7 +134,7 @@ authRouter.post('/auth/register', limiter, async (req, res) => {
   res.status(201).json({
     token: signToken({ sub: id }),
     user: serializeUser(user),
-    ...(merchant ? { merchant: { id: merchant.id, name: String(business_name).trim(), access: { status: 'none', enabled: false } } } : {}),
+    ...(merchant ? { merchant: { id: merchant.id, account_no: merchant.account_no, name: String(business_name).trim(), access: { status: 'none', enabled: false } } } : {}),
   });
 });
 
