@@ -189,6 +189,8 @@ test('relevé par service : mois, CSV et nom de fichier propres à chaque wallet
   const rows = (await rv.text()).trim().split('\r\n');
   assert.equal(rows.length, 1 + 4, 'en-tête + 4 opérations de Ventes');
   assert.ok(rows.slice(1).some((l) => l.includes(';Retrait du service Ventes;') && l.endsWith(';-20,20')), 'retrait (versement) : net −(montant + frais) sur Ventes');
+  const conv = rows.find((l) => l.includes(';conversion;'));
+  assert.ok(conv.endsWith(';USD;-10,00;;-10,00'), `conversion : le montant converti sort du compte, signe « − » comme le net (${conv})`);
   const rm = await csv();
   assert.match(rm.headers.get('content-disposition'), new RegExp(`releve-pay243-${month}\\.csv`));
   assert.equal((await rm.text()).trim().split('\r\n').length, 1 + 1, 'compte principal : sa recharge seulement');

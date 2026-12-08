@@ -529,7 +529,9 @@ settingsRouter.get('/me/statements/:month', async (req, res) => {
   const lines = [['Date', 'Référence', 'Type', 'Description', 'Contrepartie', 'Statut', 'Devise', 'Montant', 'Frais', 'Net'].join(';')];
   for (const t of txns) {
     const texts = [date.format(new Date(t.created_at)), t.id, t.type, t.description, t.counterparty, t.status, t.currency].map((v) => cell(v));
-    const nums = [amount(t.amount, t.direction), t.fee ? amount(t.fee, 'debit') : '', signed(t.net)].map((v) => cell(v, false));
+    // Conversion : entre deux wallets du compte (« internal »), mais le montant, dans la devise d'origine, sort du compte.
+    const dir = t.type === 'conversion' && t.direction === 'internal' ? 'debit' : t.direction;
+    const nums = [amount(t.amount, dir),t.fee ? amount(t.fee, 'debit') : '', signed(t.net)].map((v) => cell(v, false));
     lines.push([...texts, ...nums].join(';'));
   }
   // Nom de fichier ASCII : le nom du service sans accents ni espaces.
