@@ -642,4 +642,23 @@ ALTER TABLE payments ADD COLUMN unit_id TEXT;
 CREATE INDEX idx_payments_unit ON payments (unit_id, created_at) WHERE unit_id IS NOT NULL;
 `,
   },
+  {
+    version: 20,
+    name: 'réinitialisation du mot de passe par lien envoyé au titulaire (jamais visible du back-office)',
+    // Seule l'empreinte SHA-256 du jeton est gardée : le lien n'existe que dans l'email du titulaire.
+    sql: `
+CREATE TABLE password_reset_links (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  created_by TEXT,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  used_at TEXT,
+  revoked_at TEXT
+);
+CREATE INDEX idx_password_reset_links_user ON password_reset_links (user_id, created_at);
+`,
+  },
 ];

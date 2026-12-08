@@ -9,6 +9,7 @@ import { rateLimit } from '../middleware.js';
 import { burnOtpAttempt, checkOtp, isTrustedDevice, issueOtp, normalizeDeviceId, trustDevice, verifyOtp } from '../otp.js';
 import { createMerchantAccount, parseBusinessProfile, rccmTaken } from '../services/merchants.js';
 import { appUrl, notificationPrefs, notifyUser } from '../services/notify.js';
+import { burnResetAttempt, consumeResetLink, resetLinkOf } from '../services/passwordReset.js';
 import { HttpError, detectOperator, isEmail, newId, normalizeEmail, normalizePhone, now } from '../util.js';
 
 export const authRouter = Router();
@@ -227,6 +228,45 @@ authRouter.post('/auth/password/reset', limiter, accountLimiter('reset_account')
   await trustDevice(user.id, deviceHash, device_label);
   notifyUser(user, 'security', 'Votre mot de passe Pay243 a été réinitialisé', 'Le mot de passe de votre compte vient d’être réinitialisé. Toutes vos sessions ont été fermées.', {
     paragraphs: ['Le mot de passe de votre compte Pay243 vient d’être réinitialisé avec un code envoyé à cette adresse. Toutes les sessions ouvertes ont été fermées.'],
+    details: [['Appareil', deviceName(device_label)], ['Adresse IP', req.ip || 'inconnue']],
+  });
+  const fresh = await q.get('SELECT * FROM users WHERE id=?', user.id);
+  res.json({ token: signToken({ sub: user.id }), user: serializeUser(fresh) });
+});
+
+// ---------- Réinitialisation par lien (envoyé au titulaire depuis le back-office) ----------
+// Limite par lien visé (en plus de la limite par adresse IP).
+const linkLimiter = rateLimit({
+  name: 'reset_link', windowMs: 15 * 60_000, max: config.rateLimits.loginPerAccount,
+  keyOf: (req) => (req.body?.token ? `link:${String(req.body.token).slice(0, 16)}` : `ip:${req.ip}`),
+  message: 'Trop de tentatives avec ce lien. Réessayez dans un quart d’heure.',
+});
+
+/** Le lien est vérifié (sans être consommé) : adresse masquée du compte et questions de sécurité. */
+authRouter.post('/auth/password/link/verify', limiter, linkLimiter, async (req, res) => {
+  const { user, link } = await resetLinkOf(req.body?.token);
+  res.json({ email: mask(user.email), questions: questionsOf(user), expires_at: link.expires_at });
+});
+
+/** Nouveau mot de passe avec le lien : réponses de sécurité exigées, lien consommé, toutes les sessions fermées. */
+authRouter.post('/auth/password/link/reset', limiter, linkLimiter, async (req, res) => {
+  const { new_password, device_id, device_label } = req.body || {};
+  const { user, link } = await resetLinkOf(req.body?.token);
+  assertNewPassword(new_password);
+  const deviceHash = normalizeDeviceId(device_id);
+  if (!(await answersMatch(user, req.body?.answers))) {
+    const left = await burnResetAttempt(link);
+    throw new HttpError(400, 'security_answers_invalid', left
+      ? `Réponses de sécurité incorrectes. Essais restants : ${left}.`
+      : 'Réponses de sécurité incorrectes. Ce lien n’est plus valable : contactez le support Pay243.');
+  }
+  await tx(async () => {
+    await consumeResetLink(link);
+    await q.run('UPDATE users SET password_hash=?, sessions_valid_after=? WHERE id=?', await hashSecret(new_password), Date.now(), user.id);
+  });
+  await trustDevice(user.id, deviceHash, device_label);
+  notifyUser(user, 'security', 'Votre mot de passe Pay243 a été réinitialisé', 'Le mot de passe de votre compte vient d’être réinitialisé. Toutes vos sessions ont été fermées.', {
+    paragraphs: ['Le mot de passe de votre compte Pay243 vient d’être réinitialisé avec le lien envoyé à cette adresse. Toutes les sessions ouvertes ont été fermées.'],
     details: [['Appareil', deviceName(device_label)], ['Adresse IP', req.ip || 'inconnue']],
   });
   const fresh = await q.get('SELECT * FROM users WHERE id=?', user.id);

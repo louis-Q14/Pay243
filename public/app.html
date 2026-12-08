@@ -417,6 +417,17 @@
     </form>
     <p class="alt"><button class="link" id="forgot-close" type="button">← Retour à la connexion</button></p>
   </div>
+  <div class="card hidden" id="linkreset">
+    <h2>Nouveau mot de passe</h2>
+    <p class="sub" id="linkreset-sub">Vérification du lien…</p>
+    <form id="f-linkreset" class="hidden">
+      <label>Nouveau mot de passe</label><input name="new_password" type="password" minlength="8" required autocomplete="new-password">
+      <label>Confirmez le mot de passe</label><input name="confirm" type="password" minlength="8" required autocomplete="new-password">
+      <div id="linkreset-qa"></div>
+      <button class="full">Changer mon mot de passe</button>
+    </form>
+    <p class="alt"><button class="link" id="linkreset-close" type="button">← Retour à la connexion</button></p>
+  </div>
   </div>
  </div>
 </main>
@@ -650,6 +661,34 @@ $('#f-reset').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async ()
   resetQs = null;
   toast('Mot de passe modifié. Vos autres sessions ont été fermées.');
   showForgot(false); setSession(r.token);
+}); };
+
+// ---------------- Réinitialisation par lien (envoyé par email depuis le support) ----------------
+let linkToken = null, linkQs = [];
+function openLinkReset() {
+  const m = /^#reset=([A-Za-z0-9_-]{40,64})$/.exec(location.hash);
+  if (!m) return false;
+  linkToken = m[1];
+  history.replaceState(null, '', location.pathname); // le jeton ne reste ni dans la barre d'adresse ni dans l'historique
+  TOKEN = null; try { sessionStorage.removeItem('pay243_token'); } catch {}
+  $('#login-card').classList.add('hidden'); $('#forgot').classList.add('hidden'); $('#linkreset').classList.remove('hidden');
+  api('POST', '/v1/auth/password/link/verify', { token: linkToken }).then((r) => {
+    linkQs = r.questions || [];
+    $('#linkreset-sub').textContent = `Choisissez le nouveau mot de passe du compte ${r.email}.${linkQs.length ? ' Répondez aussi à vos questions de sécurité.' : ''}`;
+    $('#linkreset-qa').innerHTML = linkQs.map((x) => `<label>${esc(x.label)}</label><input name="ans_${esc(x.question)}" required autocomplete="off">`).join('');
+    $('#f-linkreset').classList.remove('hidden'); $('#f-linkreset').new_password.focus();
+  }).catch((x) => { $('#linkreset-sub').textContent = x.message; linkToken = null; });
+  return true;
+}
+$('#linkreset-close').onclick = () => { linkToken = null; $('#linkreset').classList.add('hidden'); $('#login-card').classList.remove('hidden'); };
+$('#f-linkreset').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () => {
+  const d = formData(e.target);
+  if (d.new_password !== d.confirm) throw new Error('Les deux mots de passe ne correspondent pas.');
+  const answers = linkQs.map((x) => ({ question: x.question, answer: e.target[`ans_${x.question}`]?.value || '' }));
+  const r = await api('POST', '/v1/auth/password/link/reset', { token: linkToken, new_password: d.new_password, answers, ...device() });
+  linkToken = null; $('#linkreset').classList.add('hidden'); $('#login-card').classList.remove('hidden');
+  toast('Mot de passe modifié. Vos autres sessions ont été fermées.');
+  setSession(r.token);
 }); };
 
 function setSession(t) {
@@ -1556,7 +1595,7 @@ $('#f-link').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () 
 }); };
 $('#link-copy').onclick = () => { navigator.clipboard?.writeText($('#link-url').textContent); toast('Lien copié'); };
 
-if (TOKEN) boot();
+if (!openLinkReset() && TOKEN) boot();
 </script>
 <script type="module" src="/assets/pull-refresh.js"></script>
 <script type="module" src="/assets/field-errors.js"></script>

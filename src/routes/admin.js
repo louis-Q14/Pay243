@@ -6,7 +6,7 @@ import { config } from '../config.js';
 import { q, tx } from '../db.js';
 import { auditLedger, serializeTxn } from '../ledger.js';
 import { rateLimit } from '../middleware.js';
-import { issueOtp } from '../otp.js';
+import { sendResetLink } from '../services/passwordReset.js';
 import { appUrl, notifyUser } from '../services/notify.js';
 import { listPlatformSettings, updatePlatformSettings } from '../services/platformSettings.js';
 import { ROLES, actorLabel, can, hasPermission, requireStaff } from '../staff.js';
@@ -221,21 +221,19 @@ backofficeRouter.post('/admin/users/:id/revoke-sessions', can('users.support'), 
 });
 
 /**
- * Réinitialiser le mot de passe : code envoyé à l'email du client (même parcours que « mot de passe oublié »),
- * toutes ses sessions sont fermées. Le client choisit lui-même son nouveau mot de passe.
+ * Réinitialiser le mot de passe : un lien à usage unique (1 heure) part directement à l'email du titulaire.
+ * Le lien n'est jamais renvoyé ici ni journalisé, même en démonstration : aucun membre de l'équipe ne peut l'ouvrir.
+ * Toutes les sessions du client sont fermées ; il choisit lui-même son nouveau mot de passe.
  */
 backofficeRouter.post('/admin/users/:id/password-reset', can('users.support'), async (req, res) => {
   const u = await findUser(req.params.id);
   if (u.status !== 'active') throw new HttpError(409, 'not_active', 'Ce compte n’est pas actif.');
   if (!u.email) throw new HttpError(409, 'no_email', 'Ce compte n’a pas d’adresse email : corrigez-la d’abord.');
   const reason = reasonOf(req.body);
+  const { expires_at } = await sendResetLink(u, { createdBy: req.admin.id || actorLabel(req.admin) });
   await q.run('UPDATE users SET sessions_valid_after=? WHERE id=?', Date.now(), u.id);
-  const sent = await issueOtp(u.email, 'password_reset').catch((e) => {
-    if (e.code === 'otp_too_soon' || e.code === 'otp_rate_limited') throw new HttpError(429, e.code, 'Un code vient déjà d’être envoyé à ce client : patientez avant d’en renvoyer un.');
-    throw e;
-  });
-  await logAction(req, 'user.password_reset', u.id, { reason });
-  res.json({ sent: true, email: u.email, ...(sent?.sandbox_code ? { sandbox_code: sent.sandbox_code } : {}) });
+  await logAction(req, 'user.password_reset', u.id, { reason, method: 'email_link', expires_at });
+  res.json({ sent: true, email: u.email, expires_at });
 });
 
 /**

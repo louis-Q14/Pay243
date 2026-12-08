@@ -78,14 +78,69 @@ test('utilisateurs : l’administrateur corrige nom, email, téléphone et ident
     ['Jean-Pierre Kasongo Mbuyi', 'jp.kasongo.mbuyi@test.cd', '+243812223344', 'jpkasongo'], 'les informations sont corrigées et normalisées');
 });
 
-test('utilisateurs : réinitialiser le mot de passe envoie un code au client et ferme ses sessions', async () => {
+test('utilisateurs : réinitialiser le mot de passe envoie un lien au seul titulaire, jamais visible du back-office', async () => {
   const u = await register('Nadine Mbombo', 'nadine.mbombo@test.cd');
   const { outbox } = await import('../src/providers/email/index.js');
   const n0 = outbox.length;
   const r = await support('POST', `/users/${u.user.id}/password-reset`, { reason: 'Client bloqué, appel vérifié' });
   assert.equal(r.status, 200, `POST /v1/admin/users/:id/password-reset (src/routes/admin.js) : ${JSON.stringify(r.body)}`);
   assert.equal((await api('GET', '/v1/me', { token: u.token })).status, 401, 'les sessions ouvertes sont fermées');
-  assert.ok(outbox.slice(n0).some((m) => m.to === 'nadine.mbombo@test.cd' && /\d{6}/.test(m.text || '')), 'le client reçoit un code de réinitialisation par email');
+
+  // Le lien part à l'adresse du titulaire, et à elle seule.
+  const mails = outbox.slice(n0).filter((m) => /#reset=/.test(m.text || ''));
+  assert.equal(mails.length, 1);
+  assert.equal(mails[0].to, 'nadine.mbombo@test.cd');
+  const token = /#reset=([A-Za-z0-9_-]+)/.exec(mails[0].text)[1];
+
+  // Ni la réponse, ni la fiche, ni le journal d'audit, ni la base ne contiennent le lien (même en démonstration).
+  assert.ok(!JSON.stringify(r.body).includes(token) && !('sandbox_code' in r.body) && !/reset=/.test(JSON.stringify(r.body)), 'réponse du back-office sans lien ni code');
+  assert.ok(!JSON.stringify((await admin('GET', `/users/${u.user.id}`)).body).includes(token), 'fiche du client sans le lien');
+  const audit = await q.all('SELECT details FROM admin_audit WHERE target=?', u.user.id);
+  assert.ok(audit.length && audit.every((a) => !String(a.details).includes(token)), 'journal d’audit sans le lien');
+  const stored = await q.all('SELECT * FROM password_reset_links WHERE user_id=?', u.user.id);
+  assert.equal(stored.length, 1);
+  assert.ok(!JSON.stringify(stored).includes(token), 'seule l’empreinte du jeton est enregistrée');
+
+  // Un second envoi immédiat est refusé.
+  assert.equal((await support('POST', `/users/${u.user.id}/password-reset`, { reason: 'Client bloqué, appel vérifié' })).status, 429);
+
+  // Le titulaire ouvre le lien : adresse masquée et questions de sécurité.
+  const v = await api('POST', '/v1/auth/password/link/verify', { body: { token } });
+  assert.equal(v.status, 200, `POST /v1/auth/password/link/verify (src/routes/auth.js) : ${JSON.stringify(v.body)}`);
+  assert.equal(v.body.email, 'na•••@test.cd');
+  assert.equal(v.body.questions.length, 3);
+
+  const answers = [['birth_city', 'Goma'], ['first_school', 'Lycée Wima'], ['mother_maiden', 'Mbuyi']].map(([question, answer]) => ({ question, answer }));
+  const bad = await api('POST', '/v1/auth/password/link/reset', { body: { token, new_password: 'nouveau-mdp-42', answers: answers.map((a) => ({ ...a, answer: 'faux' })) } });
+  assert.equal(bad.body.error?.code, 'security_answers_invalid', 'les questions de sécurité restent exigées');
+  assert.equal((await api('POST', '/v1/auth/password/link/reset', { body: { token, new_password: 'court', answers } })).body.error?.code, 'weak_password');
+
+  const ok = await api('POST', '/v1/auth/password/link/reset', { body: { token, new_password: 'nouveau-mdp-42', answers, device_id: 'nadine-phone-000000001' } });
+  assert.equal(ok.status, 200, `POST /v1/auth/password/link/reset (src/routes/auth.js) : ${JSON.stringify(ok.body)}`);
+  assert.equal((await api('GET', '/v1/me', { token: ok.body.token })).status, 200, 'le client est connecté avec son nouveau mot de passe');
+  const login = await api('POST', '/v1/auth/login', { body: { identifier: 'nadine.mbombo@test.cd', password: 'nouveau-mdp-42', device_id: 'nadine-phone-000000001' } });
+  assert.equal(login.status, 200, `connexion avec le nouveau mot de passe : ${JSON.stringify(login.body)}`);
+
+  // Usage unique.
+  const again = await api('POST', '/v1/auth/password/link/verify', { body: { token } });
+  assert.equal(again.body.error?.code, 'invalid_reset_link', 'un lien déjà utilisé ne fonctionne plus');
+});
+
+test('utilisateurs : un lien de réinitialisation remplacé ou expiré ne fonctionne plus', async () => {
+  const u = await register('Gloria Tshala', 'gloria.tshala@test.cd');
+  const { outbox } = await import('../src/providers/email/index.js');
+  const linkOf = () => /#reset=([A-Za-z0-9_-]+)/.exec(outbox.filter((m) => m.to === 'gloria.tshala@test.cd' && /#reset=/.test(m.text || '')).at(-1).text)[1];
+  assert.equal((await support('POST', `/users/${u.user.id}/password-reset`, { reason: 'Client bloqué, appel vérifié' })).status, 200);
+  const first = linkOf();
+  await q.run("UPDATE password_reset_links SET created_at='2000-01-01T00:00:00.000Z' WHERE user_id=?", u.user.id); // passe le délai entre deux envois
+  assert.equal((await support('POST', `/users/${u.user.id}/password-reset`, { reason: 'Client bloqué, appel vérifié' })).status, 200);
+  const second = linkOf();
+  assert.notEqual(first, second);
+  assert.equal((await api('POST', '/v1/auth/password/link/verify', { body: { token: first } })).body.error?.code, 'invalid_reset_link', 'le nouveau lien annule l’ancien');
+  assert.equal((await api('POST', '/v1/auth/password/link/verify', { body: { token: second } })).status, 200);
+  await q.run("UPDATE password_reset_links SET expires_at='2000-01-01T00:00:00.000Z' WHERE user_id=?", u.user.id);
+  assert.equal((await api('POST', '/v1/auth/password/link/verify', { body: { token: second } })).body.error?.code, 'invalid_reset_link', 'lien expiré');
+  assert.equal((await api('POST', '/v1/auth/password/link/verify', { body: { token: 'x'.repeat(43) } })).body.error?.code, 'invalid_reset_link', 'jeton inconnu');
 });
 
 test('utilisateurs : l’équipe ajoute des notes internes sur un compte, visibles dans sa fiche', async () => {
