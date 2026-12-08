@@ -456,6 +456,7 @@
       <div class="pl-top"><span id="pl-name">Solde disponible</span><span aria-hidden="true">CDF · USD</span></div>
       <div class="balance cdf"><small>Franc congolais</small><div class="amt" id="bal-CDF">—</div></div>
       <div class="balance usd"><small>Dollar US</small><div class="amt" id="bal-USD">—</div></div>
+      <div class="pl-acct" id="pl-acct" hidden><small>N° de compte</small><span class="acct-no" id="acct-no"></span><button type="button" class="link" data-copy-acct="#acct-no">Copier</button></div>
       <div class="pl-thread" aria-hidden="true"></div>
     </div>
     <!-- Les actions : une liste de titres, la première est la plage « en cours » (or plein) -->
@@ -512,6 +513,7 @@
 
   <section id="tab-merchant" class="hidden">
     <div id="m-yes">
+      <div class="acct-line" id="m-acct" hidden><small>N° marchand</small><span class="acct-no" id="m-acct-no"></span><button type="button" class="link" data-copy-acct="#m-acct-no">Copier</button></div>
       <div class="grid" id="m-bal"></div>
       <p class="muted" id="m-bal-hint" style="margin:10px 0 0">Vos ventes arrivent ici, commission déduite. Versez-les sur votre wallet pour les retirer, les envoyer ou payer.</p>
       <div class="card" id="m-units-card" style="margin-top:16px">
@@ -726,6 +728,8 @@ async function boot() {
     const av =ME.avatar_url ? `<span class="av" style="background-image:url('${esc(ME.avatar_url)}')"></span>` : `<span class="av">${esc(ME.full_name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase())}</span>`;
     $('#who').innerHTML = `<a href="/settings" class="me" title="Paramètres du compte">${av}<span>${esc(ME.full_name)}</span></a><span class="sep"> · </span><a href="/settings" class="who-set">Paramètres</a><span class="sep"> · </span><button class="link" id="logout">Déconnexion</button>`;
     $('#logout').onclick = logout;
+    $('#acct-no').textContent = ME.account_no || '';
+    $('#pl-acct').hidden = !ME.account_no;
     const L = me.limits;
     VERIF = me.verification?.status || (ME.activated ? 'verified' : 'required');
     document.body.classList.toggle('locked', !ME.activated);
@@ -1503,6 +1507,8 @@ async function loadMerchant() {
   try { m = await api('GET', '/v1/merchants/me'); } catch { m = null; }
   MERCHANT = m;
   if (!m?.access?.enabled) { $('[data-tab="merchant"]').classList.add('hidden'); $('[data-tab="home"]').click(); return; }
+  $('#m-acct-no').textContent = m.account_no || '';
+  $('#m-acct').hidden = !m.account_no;
   // Entreprise : les ventes sont le solde du compte (en tête du wallet), pas une seconde poche à verser.
   const single = ME?.account_type === 'business';
   $('#m-bal').classList.toggle('hidden', single);
@@ -1593,6 +1599,9 @@ $('#f-link').onsubmit = (e) => { e.preventDefault(); busy(e.submitter, async () 
   $('#link-wa').href = 'https://wa.me/?text=' + encodeURIComponent(`Bonjour, voici votre lien de paiement Pay243 (${fmt(p.amount, p.currency)}) : ${p.checkout_url}`);
   loadMerchant();
 }); };
+$$('[data-copy-acct]').forEach((b) => b.onclick = async () => {
+  try { await navigator.clipboard.writeText($(b.dataset.copyAcct).textContent); toast('Numéro copié'); } catch { toast('Copie impossible : sélectionnez le numéro.', true); }
+});
 $('#link-copy').onclick = () => { navigator.clipboard?.writeText($('#link-url').textContent); toast('Lien copié'); };
 
 if (!openLinkReset() && TOKEN) boot();
