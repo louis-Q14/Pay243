@@ -103,7 +103,7 @@ typography:
     fontWeight: 700
     fontFeature: "tnum"
   code:
-    fontFamily: "ui-monospace, Cascadia Mono, Consolas, monospace"
+    fontFamily: "ui-monospace, SFMono-Regular, Menlo, Cascadia Mono, Consolas, monospace"
     fontSize: "13px"
     fontWeight: 400
     lineHeight: 1.65
@@ -354,7 +354,7 @@ A warm, low-chroma black-and-ivory scale carried by one brushed gold, with vivid
 ## Typography
 
 **Display Font:** Bricolage Grotesque (variable 400-800, self-hosted in `public/assets/fonts`, SIL OFL; token `--font-display`), for money and headings
-**Body Font:** Plus Jakarta Sans (variable 200-800, self-hosted; token `--font-sans`), for everything you read or tap
+**Body Font:** Plus Jakarta Sans (variable 200-800, self-hosted; token `--font-sans`), for everything you read or tap. Kept on purpose as the brand's interface face (owner's decision, 2026-12-08), even though detectors flag it as widely used: the personality comes from Bricolage Grotesque on money and titles.
 **Label/Mono Font:** *Raphia Kuba:* ui-monospace, SFMono-Regular, Menlo for codes, keys and references (13px, gold light). *Home page:* ui-monospace, Cascadia Mono, Consolas, used only inside the API example.
 
 **Character:** Two clearly distinct voices. Bricolage Grotesque carries amounts and titles: compact, slightly irregular, set tight (-0.02 to -0.04em) and always with tabular figures for money. Plus Jakarta Sans stays the quiet interface voice, opened slightly between words (`word-spacing: .08em`, `.14em` on h1 and h2) because its native space is narrow. `fonts.css` is shared by every page.

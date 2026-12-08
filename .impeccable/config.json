@@ -1,0 +1,14 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "overused-font",
+        "value": "plus jakarta sans",
+        "createdAt": "2026-12-08T20:07:05.277Z",
+        "reason": "user confirmed 2026-12-08: Pay243 brand interface font, see DESIGN.md Body Font"
+      }
+    ]
+  }
+}

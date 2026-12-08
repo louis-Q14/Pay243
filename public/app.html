@@ -56,12 +56,12 @@
     #m-bal { grid-template-columns: 1fr 1fr; gap: 8px; }
     .balance button { padding: 6px 8px; font-size: 12px; }
     .actions { grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 10px 0; }
-    .actions button { padding: 9px 2px; font-size: 11.5px; gap: 2px; border-radius: 10px; }
+    .actions button { padding: 9px 2px; font-size: 12.5px; gap: 2px; border-radius: 10px; }
     .actions button i { font-size: 16px; }
     .list li { padding: 9px 0; gap: 8px; font-size: 13.5px; }
     .muted { font-size: 12px; }
     .pill { font-size: 10.5px; padding: 1px 6px; }
-    #limits { font-size: 11.5px; }
+    #limits { font-size: 12.5px; }
     .modal { padding: 18px 16px; border-radius: 16px; }
     .modal h3 { font-size: 17px; }
   }
@@ -71,7 +71,7 @@
   body:has(#auth:not(.hidden)) { min-height: 100vh; background: #0d0c0a; }
   body:has(#auth:not(.hidden)) header.top { display: none; }
   #auth.login-stage { --sl: min(380px, 26vw); max-width: none; margin: 0; min-height: 100vh; display: flex; flex-direction: column; padding: 0; box-sizing: border-box; color: #f2ead8; }
-  #auth .login-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 68px; padding: 0 clamp(16px, 4vw, 56px); border-bottom: 1px solid #2a2620; font-size: 15px; color: #a79c86; }
+  #auth .login-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 68px; padding: 12px clamp(16px, 4vw, 56px); border-bottom: 1px solid #2a2620; font-size: 15px; color: #a79c86; }
   #auth .login-bar img { height: 30px; width: auto; display: block; }
   #auth .login-bar a.to-signup { color: #ebcb84; font-weight: 700; text-decoration: none; }
   #auth .login-bar a.to-signup:hover { text-decoration: underline; text-underline-offset: .2em; }
@@ -95,7 +95,7 @@
   #auth .login-art h1 { margin: 0; font-family: var(--font-display); font-weight: 700; font-size: clamp(26px, 2.4vw, 34px); line-height: 1.08; letter-spacing: -.025em; color: #f2ead8; text-wrap: balance; }
   #auth .login-art h1 b { font-weight: 700; color: #d4ad5a; }
   #auth .login-panel { display: grid; align-content: center; padding: 44px clamp(20px, 4vw, 56px); }
-  #auth .login-panel .card { background: transparent; border: 0; box-shadow: none; padding: 0; margin: 0; width: min(440px, 100%); border-radius: 0; }
+  #auth .login-panel .card { background: transparent; border: none; box-shadow: none; padding: 0; margin: 0; width: min(440px, 100%); border-radius: 0; }
   #auth .login-panel .card h2 { font-family: var(--font-display); color: #f2ead8; text-align: left; font-size: clamp(32px, 2.8vw, 40px); font-weight: 700; margin: 0 0 8px; letter-spacing: -.03em; line-height: 1.05; }
   #auth .login-panel .sub { text-align: left; color: #a79c86; margin: 0 0 26px; font-size: 16px; }
   #auth .login-panel label { color: #f2ead8; font-size: 14px; font-weight: 700; margin: 18px 0 7px; }

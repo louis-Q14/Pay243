@@ -63,7 +63,8 @@ main#app { max-width: 1520px; padding: 0 var(--w-gutter) 56px; }
 .w-bal { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--k-faint); white-space: nowrap; }
 .w-list button[aria-selected="true"] .w-bal { color: var(--k-mute); }
 .carnet .h-of { color: var(--k-gold-hi); }
-@media (max-width: 640px) { .w-list button { min-width: 160px; } }
+/* téléphone : chaque carte prend 72 % de la largeur, la suivante dépasse franchement (défilement visible, jamais coupée au ras du bord) */
+@media (max-width: 640px) { .w-list button { flex: 0 0 72%; min-width: 0; max-width: none; } }
 .acc-note { margin: -4px 0 14px; padding: 8px 12px; border: 1px solid rgba(212, 173, 90, .3); border-radius: 2px; background: rgba(212, 173, 90, .07); font-size: 14px; color: var(--k-mute); }
 .acc-note b { color: var(--k-ivory); }
 
@@ -78,7 +79,7 @@ main#app { max-width: 1520px; padding: 0 var(--w-gutter) 56px; }
 }
 .pl-top { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; font-weight: 600; color: var(--k-gold-hi); }
 .pl-top span:last-child { color: var(--k-mute); }
-.plaque .balance { background: none; border: 0; border-radius: 0; padding: 0; overflow: visible; color: var(--k-ivory); }
+.plaque .balance { background: none; border: none; border-radius: 0; padding: 0; overflow: visible; color: var(--k-ivory); }
 .plaque .balance::before, .plaque .balance::after { display: none; }
 .plaque .balance small { display: block; font-size: 14px; font-weight: 600; color: var(--k-mute); }
 .plaque .amt { margin-top: 4px; font-family: var(--font-display); font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -.04em; line-height: .95; overflow-wrap: anywhere; }
@@ -98,10 +99,10 @@ main#app { max-width: 1520px; padding: 0 var(--w-gutter) 56px; }
 .pl-thread { height: 5px; margin-top: 4px; background: linear-gradient(90deg, var(--rdc-blue) 0 33.3%, var(--rdc-yellow) 33.3% 66.6%, var(--rdc-red) 66.6%); }
 
 /* ---------- Les opérations : une liste de titres ---------- */
-.home .actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; border-top: 1px solid var(--k-line-2); }
+.home .actions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; margin: 0; }
 .home .actions button {
   display: grid; grid-template-columns: 2.6em auto minmax(16px, 1fr) auto; align-items: center; column-gap: 12px;
-  min-height: 58px; height: auto; padding: 0 14px; margin: 0; text-align: left;
+  min-height: 58px; height: auto; padding: 12px 14px; margin: 0; text-align: left;
   background: transparent; color: var(--k-ivory); border: 0; border-bottom: 1px solid var(--k-line); border-radius: 0;
   font-size: 17px; font-weight: 600; transition: background-color .2s, color .2s;
 }
@@ -111,7 +112,7 @@ main#app { max-width: 1520px; padding: 0 var(--w-gutter) 56px; }
 .home .actions button:hover { background: var(--k-raise); filter: none; }
 .home .actions button:hover .dots { border-color: var(--k-gold-deep); }
 /* la plage « en cours » : Recharger, en or plein */
-.home .actions button:first-child { background: var(--k-gold); color: var(--k-on-gold); border-bottom-color: var(--k-gold); }
+.home .actions button:first-child { background: var(--k-gold); color: var(--k-on-gold); border-bottom-color: var(--k-gold); border-top: 1px solid var(--k-line-2); }
 .home .actions button:first-child i, .home .actions button:first-child .ico { color: var(--k-on-gold); }
 .home .actions button:first-child .dots { border-color: rgba(22, 18, 10, .35); }
 .home .actions button:first-child:hover { background: var(--k-gold-hi); }
@@ -219,7 +220,7 @@ body.locked .home .actions button { opacity: .5; }
   .plaque::before { inset: 9px; }
   .plaque .cdf .amt { font-size: 44px; }
   .plaque .usd .amt { font-size: 28px; }
-  .home .actions button { min-height: 54px; font-size: 16px; padding: 0 12px; }
+  .home .actions button { min-height: 54px; font-size: 16px; padding: 12px; }
   #app .card { padding: 20px 18px; }
   .carnet { padding: 20px 16px 8px !important; }
   .carnet h2 { font-size: 22px !important; }
@@ -257,7 +258,7 @@ body.locked .home .actions button { opacity: .5; }
   .plaque .usd .amt { font-size: 22px; }
   .plaque .usd { padding-top: 12px; }
   .pl-thread { height: 4px; }
-  .home .actions button { min-height: 48px; font-size: 15px; column-gap: 10px; padding: 0 10px; }
+  .home .actions button { min-height: 48px; font-size: 15px; column-gap: 10px; padding: 10px; }
   .home .actions button i { font-size: 12px; }
   .home .actions button .ico { width: 18px; height: 18px; }
   #limits { font-size: 12px; }

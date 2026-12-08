@@ -71,11 +71,11 @@
   .tag.no { background: #fde7e9; color: #a3121f; }
 
   /* ---------- Options du compte ---------- */
-  .field-box { border: 1px solid #c9d1de; border-radius: 12px; padding: 8px 12px 6px; position: relative; }
-  .field-box label { display: block; font-size: 13px; color: var(--muted); }
-  .field-box select { width: 100%; border: 0; background: transparent; font: 16px var(--text); color: var(--ink); padding: 2px 24px 6px 0; appearance: none; cursor: pointer; }
-  .field-box select:focus { outline: none; }
-  .field-box:focus-within { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(0, 87, 217, .12); }
+  /* champ simple : libellé au-dessus, la bordure est celle du menu lui-même (pas une carte dans la carte) */
+  .field-box { position: relative; }
+  .field-box label { display: block; margin-bottom: 6px; font-size: 13px; color: var(--muted); }
+  .field-box select { width: 100%; border: 1px solid #c9d1de; border-radius: 12px; background-color: transparent; font: 16px var(--text); color: var(--ink); padding: 11px 12px; appearance: none; cursor: pointer; }
+  .field-box select:focus-visible { outline: none; border-color: var(--blue); box-shadow: 0 0 0 3px rgba(0, 87, 217, .12); }
   .kv { padding: 14px 4px 0; }
   .kv dt { font-size: 13px; color: var(--muted); }
   .kv dd { margin: 2px 0 12px; font-size: 16px; overflow-wrap: anywhere; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
@@ -181,8 +181,8 @@
     .opt b { font-size: 13.5px; }
     .opt small, .opt .u { font-size: 12px; }
     .tag { font-size: 11px; padding: 1px 6px; } /* plancher de lisibilité : 11 px */
-    .field-box { padding: 6px 10px 4px; border-radius: 10px; }
-    .field-box label { font-size: 11.5px; }
+    .field-box select { padding: 10px 12px; border-radius: 10px; }
+    .field-box label { font-size: 12.5px; }
     .kv { padding-top: 10px; }
     .kv dt { font-size: 11.5px; }
     .kv dd { font-size: 14px; margin-bottom: 8px; gap: 8px; }
@@ -262,10 +262,9 @@
   .tag.ok { background: #11251a; color: #86d6a4; }
   .tag.wait { background: #2d2310; color: #ecc46f; }
   .tag.no { background: #2e1514; color: #ff948a; }
-  .field-box { border-color: #3d362b; background: #100e0b; border-radius: 2px; }
   .field-box label { color: #a79c86; }
-  .field-box select { color: #f2ead8; }
-  .field-box:focus-within { border-color: #d4ad5a; box-shadow: 0 0 0 1px #d4ad5a; outline: none; }
+  .field-box select { color: #f2ead8; border-color: #3d362b; background-color: #100e0b; border-radius: 2px; }
+  .field-box select:focus-visible { border-color: #d4ad5a; box-shadow: 0 0 0 1px #d4ad5a; outline: none; }
   .kv dt { color: #a79c86; }
   .copy { border-radius: 2px; background: #1d1a14; color: #ebcb84; }
   .item { border-radius: 0; }
@@ -385,7 +384,12 @@
             </div>
           </div>
 
-          <div class="sec-title space"><h2>Options du compte</h2></div>
+          <div class="sec-title space"><h2>Adresse email</h2><button class="add" id="add-email"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>Changer</span></button></div>
+          <div class="panel" id="emails"></div>
+        </div>
+
+        <div>
+          <div class="sec-title"><h2>Options du compte</h2></div>
           <div class="panel">
             <div class="field-box">
               <label for="tz">Fuseau horaire</label>
@@ -407,16 +411,11 @@
               <span><b style="margin-top:2px">Fermer votre compte</b></span>
             </button>
           </div>
-        </div>
 
-        <div>
-          <div class="sec-title"><h2>Adresse email</h2><button class="add" id="add-email"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>Changer</span></button></div>
-          <div class="panel" id="emails"></div>
-
-          <div class="sec-title space"><h2>Numéro de téléphone</h2><button class="add" id="add-phone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>Ajouter</span></button></div>
+          <div class="sec-title space"><h2>Numéro de téléphone</h2><button class="add" id="add-phone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>Ajouter un numéro</span></button></div>
           <div class="panel" id="phones"></div>
 
-          <div class="sec-title space"><h2>Adresses</h2><button class="add" id="add-address"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>Ajouter</span></button></div>
+          <div class="sec-title space"><h2>Adresses</h2><button class="add" id="add-address"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>Ajouter une adresse</span></button></div>
           <div class="panel" id="addresses"></div>
           <button class="lk more" id="all-addresses" hidden>Voir toutes vos adresses</button>
         </div>
@@ -455,11 +454,11 @@
     <!-- =========================== PAIEMENTS =========================== -->
     <section data-pane="paiements" hidden>
       <div class="stack">
-        <div class="sec-title"><h2>Cartes enregistrées</h2><a class="add" href="/app#cards"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>Ajouter</span></a></div>
+        <div class="sec-title"><h2>Cartes enregistrées</h2><a class="add" href="/app#cards"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>Ajouter une carte</span></a></div>
         <div class="panel" id="cards"></div>
         <div class="sec-title space"><h2>Mobile Money</h2></div>
         <div class="panel" id="mm"></div>
-        <div class="sec-title space"><h2>Comptes bancaires</h2><button class="add" id="add-bank"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>Ajouter</span></button></div>
+        <div class="sec-title space"><h2>Comptes bancaires</h2><button class="add" id="add-bank"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg><span>Ajouter un compte</span></button></div>
         <div class="panel" id="banks"></div>
         <div class="sec-title space"><h2>Vos plafonds</h2></div>
         <div class="panel"><div class="limits" id="limits"></div><div class="row-set" id="limits-cta"></div></div>
@@ -664,7 +663,7 @@ function render() {
     ? `<div class="item">${IC.phone}<div class="txt"><span class="tag">Principal</span><br>${esc(maskPhone(u.phone))}<small>Mobile · ${esc(OPS[u.operator] || 'Opérateur inconnu')}${u.phone_verified ? ' · vérifié' : ' · non vérifié'}</small></div>
        <div class="acts">${u.phone_verified ? '' : '<button class="lk" data-act="verify-phone">Vérifier</button>'}<button class="lk" data-act="phone">Modifier</button>${u.email ? '<button class="lk danger" data-act="del-phone">Retirer</button>' : ''}</div></div>`
     : `<div class="empty">Aucun numéro. Ajoutez votre numéro Mobile Money pour recharger et retirer plus vite.</div>`;
-  $('#add-phone span').textContent = u.phone ? 'Changer' : 'Ajouter';
+  $('#add-phone span').textContent = u.phone ? 'Changer' : 'Ajouter un numéro';
 
   // Adresses
   const list = S.addresses;
