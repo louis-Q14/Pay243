@@ -56,7 +56,7 @@ async function serializeMerchant(m, { withSecret = false } = {}) {
   for (const c of config.currencies) balances.push({ currency: c, balance: (await getWallet('merchant', m.id, c)).balance });
   const keys = await q.all(`SELECT k.*, u.name AS unit_name FROM api_keys k LEFT JOIN merchant_units u ON u.id = k.unit_id
                              WHERE k.merchant_id=? AND k.revoked_at IS NULL ORDER BY k.created_at DESC`, m.id);
-  const units = await q.all('SELECT id, name FROM merchant_units WHERE merchant_id=? AND archived_at IS NULL ORDER BY created_at', m.id);
+  const units = await q.all('SELECT id, account_no, name FROM merchant_units WHERE merchant_id=? AND archived_at IS NULL ORDER BY created_at', m.id);
   return {
     id: m.id,
     account_no: m.account_no || null,

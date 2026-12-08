@@ -9,6 +9,7 @@ import { isUniqueViolation, q, tx } from '../db.js';
 import { createTxn, getWallet, lockWallet, move } from '../ledger.js';
 import { HttpError, assertAmount, assertCurrency, newId, now } from '../util.js';
 import { assertWithdrawal } from './paymentSplit.js';
+import { nextAccountNo } from './accountNumbers.js';
 
 export const MAX_UNITS = 20;
 export const MAIN = 'main';
@@ -43,7 +44,7 @@ async function balancesOf(ownerType, ownerId) {
 
 export async function serializeUnit(u) {
   const { n } = await q.get('SELECT COUNT(*)::int AS n FROM api_keys WHERE unit_id=? AND revoked_at IS NULL', u.id);
-  return { id: u.id, object: 'unit', name: u.name, balances: await balancesOf('unit', u.id), api_keys: n, created_at: u.created_at, archived_at: u.archived_at || null };
+  return { id: u.id, account_no: u.account_no || null, object: 'unit', name: u.name, balances: await balancesOf('unit', u.id), api_keys: n, created_at: u.created_at, archived_at: u.archived_at || null };
 }
 
 /** Compte principal + services actifs, avec leurs soldes. */
@@ -70,7 +71,7 @@ export async function createUnit(m, rawName) {
       await q.get('SELECT id FROM merchants WHERE id=? FOR UPDATE', m.id); // deux créations simultanées ne dépassent pas la limite
       const { n } = await q.get('SELECT COUNT(*)::int AS n FROM merchant_units WHERE merchant_id=? AND archived_at IS NULL', m.id);
       if (n >= MAX_UNITS) throw new HttpError(400, 'too_many_units', `${MAX_UNITS} services maximum : archivez-en un avant d'en créer un nouveau.`);
-      await q.run('INSERT INTO merchant_units (id, merchant_id, name, created_at) VALUES (?,?,?,?)', id, m.id, name, now());
+      await q.run('INSERT INTO merchant_units (id, account_no, merchant_id, name, created_at) VALUES (?,?,?,?,?)', id, await nextAccountNo('unit'), m.id, name, now());
     });
   } catch (e) {
     if (isUniqueViolation(e)) throw nameTaken(name);
@@ -107,7 +108,7 @@ export async function archiveUnit(m, unitId) {
     await q.run('UPDATE merchant_units SET archived_at=? WHERE id=?', ts, u.id);
     await q.run('UPDATE api_keys SET revoked_at=? WHERE unit_id=? AND revoked_at IS NULL', ts, u.id);
     await q.run("UPDATE payments SET status='canceled', updated_at=? WHERE unit_id=? AND status='requires_payment'", ts, u.id);
-    return { id: u.id, object: 'unit', name: u.name, archived_at: ts };
+    return { id: u.id, account_no: u.account_no || null, object: 'unit', name: u.name, archived_at: ts };
   });
 }
 

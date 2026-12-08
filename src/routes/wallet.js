@@ -57,7 +57,7 @@ walletRouter.get('/wallets', async (req, res) => {
   }
   const accounts = await accountChoices(req.user);
   res.json({
-    data, account: { id: unit?.id || 'main', name: unit?.name || 'Compte principal' }, accounts,
+    data, account: { id: unit?.id || 'main', name: unit?.name || 'Compte principal', account_no: unit ? unit.account_no || null : null }, accounts,
     fx: { usd_to_cdf: config.fx.usdToCdf, spread_percent: config.fx.spreadPercent }, protection: { enabled: config.fees.protectionEnabled !== false, percent: config.fees.protectionPercent },
   });
 });

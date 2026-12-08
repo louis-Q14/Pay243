@@ -685,4 +685,19 @@ CREATE UNIQUE INDEX uq_users_account_no ON users (account_no);
 CREATE UNIQUE INDEX uq_merchants_account_no ON merchants (account_no);
 `,
   },
+  {
+    version: 22,
+    name: 'numéro de compte de chaque service : AAAAMMJJ|SRV|NNNNNNNN-R#',
+    // Même règle que les utilisateurs et les marchands ; rang compté à part pour les services (archivés compris).
+    sql: `
+CREATE SEQUENCE unit_account_seq;
+ALTER TABLE merchant_units ADD COLUMN account_no TEXT;
+WITH r AS (SELECT id, created_at, ROW_NUMBER() OVER (ORDER BY created_at, id) AS n FROM merchant_units)
+UPDATE merchant_units SET account_no = to_char(substr(r.created_at, 1, 19)::timestamp + interval '1 hour', 'YYYYMMDD')
+  || '|SRV|' || lpad(floor(random() * 100000000)::bigint::text, 8, '0') || '-' || r.n || '#'
+  FROM r WHERE r.id = merchant_units.id;
+SELECT setval('unit_account_seq', (SELECT COUNT(*) FROM merchant_units) + 1, false);
+CREATE UNIQUE INDEX uq_merchant_units_account_no ON merchant_units (account_no);
+`,
+  },
 ];

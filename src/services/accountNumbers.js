@@ -11,9 +11,10 @@ import { q } from '../db.js';
 const KINDS = {
   user: { ext: 'PAY243', seq: 'user_account_seq' },
   merchant: { ext: 'MCH', seq: 'merchant_account_seq' },
+  unit: { ext: 'SRV', seq: 'unit_account_seq' }, // service (sous-compte) d'une entreprise : AAAAMMJJ|SRV|NNNNNNNN-R#
 };
 
-export const ACCOUNT_NO_RE = /^\d{8}\|(PAY243|MCH)\|\d{8}-\d+#$/;
+export const ACCOUNT_NO_RE = /^\d{8}\|(PAY243|MCH|SRV)\|\d{8}-\d+#$/;
 
 const kinshasaDate = (d = new Date()) => new Date(d.getTime() + 3_600_000).toISOString().slice(0, 10).replace(/-/g, '');
 

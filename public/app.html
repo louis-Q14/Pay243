@@ -456,7 +456,7 @@
       <div class="pl-top"><span id="pl-name">Solde disponible</span><span aria-hidden="true">CDF · USD</span></div>
       <div class="balance cdf"><small>Franc congolais</small><div class="amt" id="bal-CDF">—</div></div>
       <div class="balance usd"><small>Dollar US</small><div class="amt" id="bal-USD">—</div></div>
-      <div class="pl-acct" id="pl-acct" hidden><small>N° de compte</small><span class="acct-no" id="acct-no"></span><button type="button" class="link" data-copy-acct="#acct-no">Copier</button></div>
+      <div class="pl-acct" id="pl-acct" hidden><small id="acct-label">N° de compte</small><span class="acct-no" id="acct-no"></span><button type="button" class="link" data-copy-acct="#acct-no">Copier</button></div>
       <div class="pl-thread" aria-hidden="true"></div>
     </div>
     <!-- Les actions : une liste de titres, la première est la plage « en cours » (or plein) -->
@@ -728,8 +728,7 @@ async function boot() {
     const av =ME.avatar_url ? `<span class="av" style="background-image:url('${esc(ME.avatar_url)}')"></span>` : `<span class="av">${esc(ME.full_name.split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase())}</span>`;
     $('#who').innerHTML = `<a href="/settings" class="me" title="Paramètres du compte">${av}<span>${esc(ME.full_name)}</span></a><span class="sep"> · </span><a href="/settings" class="who-set">Paramètres</a><span class="sep"> · </span><button class="link" id="logout">Déconnexion</button>`;
     $('#logout').onclick = logout;
-    $('#acct-no').textContent = ME.account_no || '';
-    $('#pl-acct').hidden = !ME.account_no;
+    renderAcctNo();
     const L = me.limits;
     VERIF = me.verification?.status || (ME.activated ? 'verified' : 'required');
     document.body.classList.toggle('locked', !ME.activated);
@@ -762,6 +761,14 @@ async function boot() {
 // Wallet affiché : 'main' (compte principal) ou un service de l'entreprise. Chaque wallet a son solde,
 // son historique et ses opérations : rien ne passe de l'un à l'autre sans un transfert explicite.
 let ACCOUNT = 'main', ACCOUNT_NAME = 'Compte principal';
+// Numéro affiché sur la carte des soldes : celui du service ouvert (…|SRV|…), sinon celui du titulaire (…|PAY243|…).
+let UNIT_NO = null;
+function renderAcctNo() {
+  const no = UNIT_NO || ME?.account_no || '';
+  $('#acct-label').textContent = UNIT_NO ? 'N° du service' : 'N° de compte';
+  $('#acct-no').textContent = no;
+  $('#pl-acct').hidden = !no;
+}
 try { ACCOUNT = localStorage.getItem('pay243_wallet') || 'main'; } catch {}
 const unitQs = (sep = '?') => (ACCOUNT !== 'main' ? `${sep}unit_id=${encodeURIComponent(ACCOUNT)}` : '');
 const withUnit = (body) => (ACCOUNT !== 'main' ? { ...body, unit_id: ACCOUNT } : body);
@@ -815,6 +822,7 @@ async function loadWallets() {
     loadHistory().catch(() => {});
   }
   ACCOUNT = w.account?.id || 'main'; ACCOUNT_NAME = w.account?.name || 'Compte principal';
+  UNIT_NO = w.account?.account_no || null; renderAcctNo();
   renderSwitch(w.accounts || []);
   const multi = (w.accounts || []).length > 0;
   $('#pl-name').textContent = multi ? ACCOUNT_NAME : 'Solde disponible';
@@ -1534,7 +1542,7 @@ async function loadUnits() {
   const n = UNITS.data.length;
   $('#m-units-count').textContent = `${n} / ${UNITS.max}`;
   $('#m-units').innerHTML = `<li><div><b>${esc(UNITS.main.name)}</b><div class="muted">Paiements sans service choisi</div></div><div style="text-align:right"><b>${unitBal(UNITS.main)}</b></div></li>`
-    + UNITS.data.map((u) => `<li><div><b>${esc(u.name)}</b><div class="muted">${u.api_keys ? `${u.api_keys} clé${u.api_keys > 1 ? 's' : ''} API · ` : ''}<button class="link" type="button" data-unit-rename="${esc(u.id)}">Renommer</button> · <button class="link" type="button" data-unit-archive="${esc(u.id)}">Archiver</button></div></div><div style="text-align:right"><b>${unitBal(u)}</b></div></li>`).join('');
+    + UNITS.data.map((u) => `<li><div><b>${esc(u.name)}</b>${u.account_no ? `<div class="acct-no unit-no">${esc(u.account_no)}</div>` : ''}<div class="muted">${u.api_keys ? `${u.api_keys} clé${u.api_keys > 1 ? 's' : ''} API · ` : ''}<button class="link" type="button" data-unit-rename="${esc(u.id)}">Renommer</button> · <button class="link" type="button" data-unit-archive="${esc(u.id)}">Archiver</button></div></div><div style="text-align:right"><b>${unitBal(u)}</b></div></li>`).join('');
   $('#f-unit').classList.toggle('hidden', n >= UNITS.max);
   $('#m-unit-move').classList.toggle('hidden', n === 0);
   // Choix du service : lien de paiement et nouvelle clé API (masqué tant qu'il n'y a aucun service)

@@ -25,14 +25,14 @@ export async function accountChoices(user) {
   if (user.account_type !== 'business') return [];
   const m = await q.get('SELECT id FROM merchants WHERE owner_user_id=?', user.id);
   if (!m) return [];
-  const rows = await q.all('SELECT id, name FROM merchant_units WHERE merchant_id=? AND archived_at IS NULL ORDER BY created_at', m.id);
+  const rows = await q.all('SELECT id, account_no, name FROM merchant_units WHERE merchant_id=? AND archived_at IS NULL ORDER BY created_at', m.id);
   if (!rows.length) return [];
   const ws = await q.all(`SELECT owner_type, owner_id, currency, balance FROM wallets
                            WHERE (owner_type='merchant' AND owner_id=?) OR (owner_type='unit' AND owner_id IN (SELECT id FROM merchant_units WHERE merchant_id=?))`, m.id, m.id);
   const balances = (type, id) => config.currencies.map((c) => ({ currency: c, balance: Number(ws.find((w) => w.owner_type === type && w.owner_id === id && w.currency === c)?.balance || 0) }));
   return [
     { id: 'main', name: 'Compte principal', balances: balances('merchant', m.id) },
-    ...rows.map((u) => ({ id: u.id, name: u.name, balances: balances('unit', u.id) })),
+    ...rows.map((u) => ({ id: u.id, account_no: u.account_no || null, name: u.name, balances: balances('unit', u.id) })),
   ];
 }
 

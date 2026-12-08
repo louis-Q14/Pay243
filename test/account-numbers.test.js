@@ -76,6 +76,41 @@ test('numéro de compte : format, rang d\'enregistrement, marchand, recherche ba
   assert.deepEqual(merchants.map((m) => m.account_no), [b.merchant.account_no]);
 });
 
+test('numéro de compte de chaque service : …|SRV|…, wallet, espace marchand, back-office', async () => {
+  const b = await register({
+    account_type: 'business', business_name: 'Services Numérotés SARL',
+    business: { rccm: 'CD/KNG/RCCM/26-B-77002', address: '12, avenue du Commerce, Gombe', city: 'Kinshasa', phone: '0812345678', email: 'contact@services.cd', fax: '0812345679', website: 'www.services.cd' },
+  });
+  await q.run('UPDATE users SET activated_at=? WHERE id=?', new Date().toISOString(), b.user.id);
+  const up = await fetch(`${base}/v1/me/business-document`, { method: 'POST', headers: { Authorization: `Bearer ${b.token}`, 'Content-Type': 'application/pdf' }, body: Buffer.from('%PDF-1.4\n%%EOF\n') });
+  assert.equal(up.status, 201);
+  assert.equal((await api('POST', `/v1/admin/merchants/${b.merchant.id}/access`, { token: ADMIN_KEY, body: { action: 'enable', reason: 'Dossier vérifié' } })).status, 200);
+
+  const ventes = (await api('POST', '/v1/merchants/me/units', { token: b.token, body: { name: 'Ventes' } })).body;
+  const livraison = (await api('POST', '/v1/merchants/me/units', { token: b.token, body: { name: 'Livraison' } })).body;
+  const SRV_RE = /^(\d{8})\|SRV\|(\d{8})-(\d+)#$/;
+  const mv = ventes.account_no.match(SRV_RE);
+  const ml = livraison.account_no.match(SRV_RE);
+  assert.ok(mv, ventes.account_no);
+  assert.ok(ml, livraison.account_no);
+  assert.equal(mv[1], today());
+  assert.equal(Number(ml[3]), Number(mv[3]) + 1, 'rang suivant pour le service suivant');
+
+  // Liste des services, choix des wallets et wallet ouvert
+  const units = (await api('GET', '/v1/merchants/me/units', { token: b.token })).body;
+  assert.deepEqual(units.data.map((u) => u.account_no), [ventes.account_no, livraison.account_no]);
+  const w = (await api('GET', `/v1/wallets?unit_id=${ventes.id}`, { token: b.token })).body;
+  assert.equal(w.account.account_no, ventes.account_no);
+  assert.equal(w.accounts.find((a) => a.id === livraison.id).account_no, livraison.account_no);
+  assert.equal((await api('GET', '/v1/wallets', { token: b.token })).body.account.account_no, null, 'compte principal : numéro du titulaire côté app');
+
+  // Back-office : fiche et recherche par le numéro d'un service
+  const detail = (await admin('GET', `/users/${b.user.id}`)).body;
+  assert.ok(detail.unit_wallets.some((x) => x.account_no === ventes.account_no));
+  assert.deepEqual((await admin('GET', `/users?q=${encodeURIComponent(livraison.account_no)}`)).body.data.map((u) => u.id), [b.user.id]);
+  assert.deepEqual((await admin('GET', `/merchants?q=${encodeURIComponent(livraison.account_no)}`)).body.data.map((m) => m.id), [b.merchant.id]);
+});
+
 test('migration : les comptes existants sont numérotés dans l\'ordre d\'inscription', async () => {
   // Rejoue la numérotation de la migration sur les comptes présents (dont un compte « ancien », créé avant tous les autres).
   await q.run(`INSERT INTO users (id, phone, full_name, password_hash, pin_hash, created_at) VALUES ('usr_ancien', '+243899999999', 'Compte Ancien', 'x', 'x', '2025-03-04T23:30:00.000Z')`);

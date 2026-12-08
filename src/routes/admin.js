@@ -91,9 +91,11 @@ backofficeRouter.get('/admin/users', can('users.view'), async (req, res) => {
   const status = String(req.query.status || '');
   const where = []; const args = [];
   if (term) {
-    where.push('(id = ? OR account_no ILIKE ? OR email ILIKE ? OR phone LIKE ? OR full_name ILIKE ? OR handle ILIKE ?)');
+    where.push(`(id = ? OR account_no ILIKE ? OR email ILIKE ? OR phone LIKE ? OR full_name ILIKE ? OR handle ILIKE ?
+                 OR id IN (SELECT m.owner_user_id FROM merchants m WHERE m.account_no ILIKE ?
+                           OR m.id IN (SELECT mu.merchant_id FROM merchant_units mu WHERE mu.account_no ILIKE ?)))`);
     const like = `%${term.replace(/[%_]/g, '\\$&')}%`;
-    args.push(term, like, like, `%${term.replace(/\D/g, '') || term}%`, like, `%${term.replace(/^@/, '')}%`);
+    args.push(term, like, like, `%${term.replace(/\D/g, '') || term}%`, like, `%${term.replace(/^@/, '')}%`, like, like);
   }
   if (['active', 'suspended', 'closed'].includes(status)) { where.push('status = ?'); args.push(status); }
   if (req.query.kyc) { where.push('kyc_level = ?'); args.push(Number(req.query.kyc)); }
@@ -119,7 +121,7 @@ backofficeRouter.get('/admin/users/:id', can('users.view'), async (req, res) => 
   // Les ventes sont créditées sur le solde marchand : il fait partie de l'argent du titulaire.
   const merchantWallets = merchant ? await q.all("SELECT id, currency, balance FROM wallets WHERE owner_type='merchant' AND owner_id=? ORDER BY currency", merchant.id) : [];
   // Services (sous-comptes) de l'entreprise : leurs soldes font aussi partie de l'argent du titulaire.
-  const unitWallets = merchant ? await q.all(`SELECT w.id, w.currency, w.balance, mu.id AS unit_id, mu.name, mu.archived_at FROM merchant_units mu
+  const unitWallets = merchant ? await q.all(`SELECT w.id, w.currency, w.balance, mu.id AS unit_id, mu.account_no, mu.name, mu.archived_at FROM merchant_units mu
                                                 JOIN wallets w ON w.owner_type='unit' AND w.owner_id = mu.id WHERE mu.merchant_id=? ORDER BY mu.created_at, w.currency`, merchant.id) : [];
   const ids = [...wallets, ...merchantWallets, ...unitWallets].map((w) => w.id);
   const marks = ids.map(() => '?').join(',') || "''";
@@ -129,7 +131,7 @@ backofficeRouter.get('/admin/users/:id', can('users.view'), async (req, res) => 
     user: { ...userRow(u), nationality: u.nationality, timezone: u.timezone, email_verified: !!u.email_verified_at, phone_verified: !!u.phone_verified_at },
     wallets: wallets.map((w) => ({ currency: w.currency, balance: Number(w.balance) })),
     merchant_wallets: merchantWallets.map((w) => ({ currency: w.currency, balance: Number(w.balance) })),
-    unit_wallets: unitWallets.map((w) => ({ unit_id: w.unit_id, name: w.name, archived: !!w.archived_at, currency: w.currency, balance: Number(w.balance) })),
+    unit_wallets: unitWallets.map((w) => ({ unit_id: w.unit_id, account_no: w.account_no || null, name: w.name, archived: !!w.archived_at, currency: w.currency, balance: Number(w.balance) })),
     transactions: txns.map((t) => serializeTxn(t, ids)),
     merchant: merchant || null,
     kyc_submissions: await q.all('SELECT id, status, document_type, created_at, reviewed_at, reviewer, review_note FROM kyc_submissions WHERE user_id=? ORDER BY created_at DESC', u.id),
@@ -566,7 +568,10 @@ backofficeRouter.get('/admin/merchants', can('merchants.view'), async (req, res)
   const like = `%${term.replace(/[%_]/g, '\\$&')}%`;
   const access = ACCESS_LABELS[req.query.access] ? String(req.query.access) : null;
   const where = []; const args = [];
-  if (term) { where.push('(m.id = ? OR m.account_no ILIKE ? OR m.name ILIKE ? OR u.email ILIKE ?)'); args.push(term, like, like, like); }
+  if (term) {
+    where.push('(m.id = ? OR m.account_no ILIKE ? OR m.name ILIKE ? OR u.email ILIKE ? OR m.id IN (SELECT mu.merchant_id FROM merchant_units mu WHERE mu.account_no ILIKE ?))');
+    args.push(term, like, like, like, like);
+  }
   if (access) { where.push('m.access_status = ?'); args.push(access); }
   const rows = await q.all(`
     SELECT m.id, m.account_no, m.name, m.webhook_url, m.created_at, m.suspended_at, m.access_status, m.access_requested_at, m.access_request, m.access_decided_at, m.access_note,
