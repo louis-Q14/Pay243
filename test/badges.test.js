@@ -34,6 +34,10 @@ test('badge : le super administrateur crée un badge QR code ; il contient la cl
   assert.equal(p.id, r.body.badge.id, 'le QR code contient l’identifiant du badge');
   assert.match(r.body.qr_svg, /^<svg/, 'l’image du QR code est renvoyée (SVG)');
   assert.equal(r.body.badge.role_label, 'Agent support');
+  // Numéro du badge : même règle que les numéros de compte (date d'émission | BDG | 8 chiffres - rang #)
+  const today = new Date(Date.now() + 3_600_000).toISOString().slice(0, 10).replace(/-/g, '');
+  assert.match(r.body.badge.badge_no, new RegExp(`^${today}\\|BDG\\|\\d{8}-\\d+#$`));
+  assert.equal((await chef('GET', '/badges')).body.data.find((b) => b.id === r.body.badge.id).badge_no, r.body.badge.badge_no);
 
   // Jamais enregistré : la fiche ne contient ni le texte du QR code ni sa signature
   const row = await q.get('SELECT * FROM admin_badges WHERE id=?', r.body.badge.id);
@@ -65,7 +69,7 @@ test('badge : un seul super administrateur ; un nouveau badge super admin exige 
 });
 
 test('badge : le scan ouvre une session avec le nom et la fonction du badge', async () => {
-  const { text } = (await chef('POST', '/badges', { full_name: 'Amani Kabeya', role: 'admin' })).body;
+  const { text, badge } = (await chef('POST', '/badges', { full_name: 'Amani Kabeya', role: 'admin' })).body;
   const r = await login(text);
   assert.equal(r.status, 200, `POST /v1/admin/auth/badge : ${JSON.stringify(r.body)}`);
   assert.notEqual(r.body.token, text, 'la session n’est pas le badge : le navigateur ne garde pas le QR code');
@@ -73,6 +77,9 @@ test('badge : le scan ouvre une session avec le nom et la fonction du badge', as
   assert.equal(me.name, 'Amani Kabeya');
   assert.equal(me.role, 'admin');
   assert.equal(me.via, 'badge');
+  assert.equal(me.badge_no, badge.badge_no, 'session : numéro du badge');
+  const audit = await q.get("SELECT actor FROM admin_audit WHERE action='badge.login' AND target=? ORDER BY created_at DESC LIMIT 1", badge.id);
+  assert.equal(audit?.actor, `Amani Kabeya (badge ${badge.badge_no})`, 'journal : l’auteur est désigné par le numéro du badge');
   assert.equal((await as(r.body.token)('PUT', '/settings', { 'fx.usd_to_cdf': 3000 })).status, 403, 'la fonction du badge limite les droits');
   assert.equal((await as(r.body.token)('GET', '/dashboard')).status, 200);
   assert.equal((await api('GET', '/v1/me', { token: r.body.token })).status, 401, 'une session du back-office n’ouvre pas le wallet');

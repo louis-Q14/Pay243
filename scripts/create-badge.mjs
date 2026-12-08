@@ -21,7 +21,7 @@ if (!args.name) {
 await openDb(config.db.url ? { url: config.db.url } : { dataDir: config.db.pgliteDir });
 try {
   const { badge, text } = await issueBadge({ full_name: args.name, role: args.role || 'super_admin', days: Number(args.days || 365), issued_by: 'console', roles: ROLES });
-  console.log(`\nBadge créé : ${badge.full_name} — ${ROLES[badge.role].label} — valable jusqu'au ${badge.expires_at.slice(0, 10)} (${badge.id})`);
+  console.log(`\nBadge créé : ${badge.full_name} — ${ROLES[badge.role].label} — valable jusqu'au ${badge.expires_at.slice(0, 10)} (n° ${badge.badge_no})`);
   console.log(await QRCode.toString(text, { type: 'terminal', small: true, errorCorrectionLevel: 'M' }));
   console.log(`Connexion : ${config.baseUrl}/admin → « Scanner mon badge ». Ce QR code n'est enregistré nulle part : faites-en une capture maintenant.\n`);
 } catch (e) {

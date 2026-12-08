@@ -61,7 +61,7 @@ export async function requireStaff(req, _res, next) {
     const card = await checkSession(token);
     if (!card) throw new HttpError(401, 'unauthorized', 'Session expirée ou badge révoqué. Scannez à nouveau votre badge.');
     const role = ROLES[card.role] ? card.role : 'auditor';
-    req.admin = { id: null, name: card.full_name, email: null, role, permissions: permissionsOf(role), via: 'badge', badge_id: card.id };
+    req.admin = { id: null, name: card.full_name, email: null, role, permissions: permissionsOf(role), via: 'badge', badge_id: card.id, badge_no: card.badge_no || null };
     return next();
   }
   const digest = sha256(token);
@@ -82,4 +82,4 @@ export const can = (perm) => (req, _res, next) => {
 };
 
 /** Libellé de l'auteur dans le journal d'audit. */
-export const actorLabel = (admin) => (admin.via === 'badge' ? `${admin.name} (badge ${admin.badge_id})` : admin.email ? `${admin.name} <${admin.email}>` : `${admin.name} (clé)`);
+export const actorLabel = (admin) => (admin.via === 'badge' ? `${admin.name} (badge ${admin.badge_no || admin.badge_id})` : admin.email ? `${admin.name} <${admin.email}>` : `${admin.name} (clé)`);

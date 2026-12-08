@@ -33,7 +33,7 @@ backofficeRouter.post('/admin/auth/badge', badgeLimiter, async (req, res) => {
   const card = await badges.checkBadge(req.body?.badge);
   const session = badges.signSession(card);
   await q.run('INSERT INTO admin_audit (actor, staff_id, action, target, details, ip, created_at) VALUES (?,?,?,?,?,?,?)',
-    `${card.full_name} (badge ${card.id})`, null, 'badge.login', card.id, JSON.stringify({ role: card.role }), req.ip || null, now());
+    `${card.full_name} (badge ${card.badge_no || card.id})`, null, 'badge.login', card.id, JSON.stringify({ role: card.role }), req.ip || null, now());
   res.json({ token: session.token, expires_at: session.expires_at, admin: { name: card.full_name, role: card.role, role_label: ROLES[card.role]?.label } });
 });
 
@@ -43,7 +43,7 @@ backofficeRouter.use('/admin', requireStaff);
 backofficeRouter.get('/admin/me', (req, res) => {
   res.json({
     id: req.admin.id, name: req.admin.name, email: req.admin.email, role: req.admin.role, role_label: ROLES[req.admin.role].label,
-    permissions: req.admin.permissions, via: req.admin.via, badge_id: req.admin.badge_id || null, mode: config.mode,
+    permissions: req.admin.permissions, via: req.admin.via, badge_id: req.admin.badge_id || null, badge_no: req.admin.badge_no || null, mode: config.mode,
   });
 });
 
@@ -649,7 +649,7 @@ backofficeRouter.post('/admin/merchants/:id/revoke-keys', can('merchants.manage'
 // =====================================================================
 //  Badges d'accès (QR code) : le QR code n'est renvoyé qu'à la création, jamais enregistré
 // =====================================================================
-const badgeRow = (b) => ({ id: b.id, full_name: b.full_name, role: b.role, role_label: ROLES[b.role]?.label || b.role, issued_at: b.issued_at, expires_at: b.expires_at, issued_by: b.issued_by, revoked_at: b.revoked_at || null, status: badges.badgeStatus(b) });
+const badgeRow = (b) => ({ id: b.id, badge_no: b.badge_no || null, full_name: b.full_name, role: b.role, role_label: ROLES[b.role]?.label || b.role, issued_at: b.issued_at, expires_at: b.expires_at, issued_by: b.issued_by, revoked_at: b.revoked_at || null, status: badges.badgeStatus(b) });
 
 backofficeRouter.get('/admin/badges', can('badges.manage'), async (_req, res) => {
   res.json({ data: (await badges.listBadges()).map(badgeRow), roles: Object.entries(ROLES).map(([id, r]) => ({ id, label: r.label, description: r.description })) });

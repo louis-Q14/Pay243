@@ -1304,7 +1304,7 @@ async function renderBadges() {
       <p class="muted" id="b-role-desc" style="margin:10px 0 0"></p>
     </div>
     <div class="card tbl"><h2>Badges émis</h2>${r.data.length ? `<table><thead><tr><th>Titulaire</th><th>Fonction</th><th>Émis le</th><th>Expire le</th><th>État</th><th></th></tr></thead><tbody>${r.data.map((b) => `<tr>
-      <td><b>${esc(b.full_name)}</b><div class="muted mono">${esc(b.id)}</div></td>
+      <td><b>${esc(b.full_name)}</b><div class="muted mono" title="${esc(b.id)}">${esc(b.badge_no || b.id)}</div></td>
       <td><span class="pill role ${esc(b.role)}">${esc(b.role_label)}</span></td>
       <td class="muted">${longDate(b.issued_at)}<div>par ${esc(b.issued_by || '—')}</div></td>
       <td class="muted">${longDate(b.expires_at)}</td>
@@ -1345,7 +1345,7 @@ function showBadge({ badge, qr_svg }) {
   bg.innerHTML = `<div class="modal" role="dialog" aria-modal="true" aria-labelledby="bs-title"><h3 id="bs-title">Badge créé</h3>
     <div class="notice">Ce QR code n'est enregistré nulle part. Imprimez-le ou téléchargez-le maintenant : une fois cette fenêtre fermée, il ne pourra plus être affiché.</div>
     <div class="badge-card"><div class="b-org">Pay243 · Back-office</div>${qr_svg}<div class="b-name">${esc(badge.full_name)}</div><div class="b-role">${esc(badge.role_label)}</div>
-      <div class="b-meta">Valable jusqu'au ${longDate(badge.expires_at)} · ${esc(badge.id)}</div></div>
+      <div class="b-meta">Valable jusqu'au ${longDate(badge.expires_at)} · ${esc(badge.badge_no || badge.id)}</div></div>
     <div class="foot"><button type="button" class="btn light" data-png>Télécharger (PNG)</button><button type="button" class="btn light" data-print>Imprimer</button><button type="button" class="btn" data-x>J'ai enregistré le badge</button></div></div>`;
   document.body.appendChild(bg);
   const close = () => { bg.remove(); document.body.classList.remove('print-badge'); };
@@ -1365,7 +1365,7 @@ function showBadge({ badge, qr_svg }) {
       g.imageSmoothingEnabled = false; g.drawImage(img, 60, 76, 520, 520);
       g.fillStyle = '#16120a'; g.font = '700 38px system-ui, sans-serif'; g.fillText(badge.full_name, W / 2, 660, W - 40);
       g.font = '600 28px system-ui, sans-serif'; g.fillText(badge.role_label, W / 2, 706, W - 40);
-      g.fillStyle = '#5b544a'; g.font = '18px ui-monospace, monospace'; g.fillText(`Valable jusqu'au ${longDate(badge.expires_at)} · ${badge.id}`, W / 2, 760, W - 40);
+      g.fillStyle = '#5b544a'; g.font = '18px ui-monospace, monospace'; g.fillText(`Valable jusqu'au ${longDate(badge.expires_at)} · ${badge.badge_no || badge.id}`, W / 2, 760, W - 40);
       [['#007fff', 0], ['#f7d618', 1], ['#ce1021', 2]].forEach(([col, i]) => { g.fillStyle = col; g.fillRect((W / 3) * i, H - 14, W / 3 + 1, 14); });
       const png = await new Promise((ok) => c.toBlob(ok, 'image/png'));
       const a = document.createElement('a'); a.href = URL.createObjectURL(png);

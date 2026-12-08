@@ -9,6 +9,7 @@ import QRCode from 'qrcode';
 import { config } from './config.js';
 import { q } from './db.js';
 import { HttpError, newId, safeEqual } from './util.js';
+import { nextAccountNo } from './services/accountNumbers.js';
 
 export const BADGE_PREFIX = 'P243B1';
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -34,9 +35,9 @@ export async function issueBadge({ full_name, role, days = 365, issued_by, roles
   }
   const iat = Math.floor(Date.now() / 1000);
   const exp = iat + d * 86400;
-  const card = { id: newId('bdg'), full_name: name, role, issued_at: new Date(iat * 1000).toISOString(), expires_at: new Date(exp * 1000).toISOString(), issued_by: issued_by || null };
-  await q.run('INSERT INTO admin_badges (id, full_name, role, issued_at, expires_at, issued_by) VALUES (?,?,?,?,?,?)',
-    card.id, card.full_name, card.role, card.issued_at, card.expires_at, card.issued_by);
+  const card = { id: newId('bdg'), badge_no: await nextAccountNo('badge', new Date(iat * 1000)), full_name: name, role, issued_at: new Date(iat * 1000).toISOString(), expires_at: new Date(exp * 1000).toISOString(), issued_by: issued_by || null };
+  await q.run('INSERT INTO admin_badges (id, badge_no, full_name, role, issued_at, expires_at, issued_by) VALUES (?,?,?,?,?,?,?)',
+    card.id, card.badge_no, card.full_name, card.role, card.issued_at, card.expires_at, card.issued_by);
   const text = signBadge({ ...card, iat, exp });
   const qr_svg = await QRCode.toString(text, { type: 'svg', errorCorrectionLevel: 'M', margin: 2 });
   return { badge: card, text, qr_svg };

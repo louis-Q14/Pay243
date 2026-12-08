@@ -700,4 +700,18 @@ SELECT setval('unit_account_seq', (SELECT COUNT(*) FROM merchant_units) + 1, fal
 CREATE UNIQUE INDEX uq_merchant_units_account_no ON merchant_units (account_no);
 `,
   },
+  {
+    version: 23,
+    name: 'numéro des badges d\'accès : AAAAMMJJ|BDG|NNNNNNNN-R# (l\'identifiant bdg_… signé dans le QR code ne change pas)',
+    sql: `
+CREATE SEQUENCE badge_number_seq;
+ALTER TABLE admin_badges ADD COLUMN badge_no TEXT;
+WITH r AS (SELECT id, issued_at, ROW_NUMBER() OVER (ORDER BY issued_at, id) AS n FROM admin_badges)
+UPDATE admin_badges SET badge_no = to_char(substr(r.issued_at, 1, 19)::timestamp + interval '1 hour', 'YYYYMMDD')
+  || '|BDG|' || lpad(floor(random() * 100000000)::bigint::text, 8, '0') || '-' || r.n || '#'
+  FROM r WHERE r.id = admin_badges.id;
+SELECT setval('badge_number_seq', (SELECT COUNT(*) FROM admin_badges) + 1, false);
+CREATE UNIQUE INDEX uq_admin_badges_badge_no ON admin_badges (badge_no);
+`,
+  },
 ];
