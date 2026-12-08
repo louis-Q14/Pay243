@@ -490,6 +490,10 @@
       <div class="stack">
         <div class="sec-title"><h2>Relevés de compte</h2></div>
         <p class="intro">Un relevé par mois au format CSV (ouvrable dans Excel ou Google Sheets), daté dans votre fuseau horaire. Utile pour votre comptabilité ou une déclaration.</p>
+        <div class="field-box" id="stmt-unit-box" hidden>
+          <label for="stmt-unit">Compte</label>
+          <select id="stmt-unit"></select>
+        </div>
         <div class="panel" id="statements"></div>
       </div>
     </section>
@@ -980,14 +984,26 @@ function sellerRequest(box, m, a) {
   };
 }
 
+// Relevé du compte principal ou d'un service (sous-compte) : choix mémorisé tant qu'il existe.
+let stmtUnit = localStorage.getItem('pay243_stmt_unit') || 'main';
 async function loadStatements() {
-  const r = await api('GET', '/v1/me/statements');
+  let r;
+  try { r = await api('GET', '/v1/me/statements?unit_id=' + encodeURIComponent(stmtUnit)); }
+  catch (x) {
+    if (x.code !== 'unit_not_found' || stmtUnit === 'main') throw x;
+    stmtUnit = 'main'; localStorage.removeItem('pay243_stmt_unit'); return loadStatements(); // service supprimé ou autre compte
+  }
+  const box = $('#stmt-unit-box'), sel = $('#stmt-unit');
+  box.hidden = !r.accounts.length;
+  sel.innerHTML = r.accounts.map((a) => `<option value="${esc(a.id)}"${a.id === r.account.id ? ' selected' : ''}>${esc(a.name)}${a.archived ? ' (archivé)' : ''}</option>`).join('');
+  sel.onchange = () => { stmtUnit = sel.value; localStorage.setItem('pay243_stmt_unit', stmtUnit); loadStatements().catch((e) => toast(e.message, true)); };
+  const suffix = r.account.id === 'main' ? '' : '-' + r.account.name.normalize('NFD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase();
   const label = (m) => { const [y, mo] = m.split('-'); return new Date(Date.UTC(+y, +mo - 1, 15)).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }); };
   $('#statements').innerHTML = r.data.length ? r.data.map((s) => `<div class="item">${IC.doc}<div class="txt"><b style="text-transform:capitalize">${esc(label(s.month))}</b><small>${s.count} opération${s.count > 1 ? 's' : ''}</small></div><div class="acts"><button class="lk" data-month="${esc(s.month)}">Télécharger (CSV)</button></div></div>`).join('')
-    : '<div class="empty">Aucune opération pour l\'instant : vos relevés apparaîtront ici.</div>';
+    : `<div class="empty">${r.account.id === 'main' ? 'Aucune opération pour l\'instant : vos relevés apparaîtront ici.' : `Aucune opération sur le wallet « ${esc(r.account.name)} » pour l'instant.`}</div>`;
   $$('[data-month]').forEach((b) => b.onclick = async () => {
     b.disabled = true;
-    try { const res = await api('GET', '/v1/me/statements/' + b.dataset.month); download(await res.blob(), `releve-pay243-${b.dataset.month}.csv`); }
+    try { const res = await api('GET', `/v1/me/statements/${b.dataset.month}?unit_id=${encodeURIComponent(r.account.id)}`); download(await res.blob(), `releve-pay243-${b.dataset.month}${suffix}.csv`); }
     catch (x) { toast(x.message, true); } finally { b.disabled = false; }
   });
 }

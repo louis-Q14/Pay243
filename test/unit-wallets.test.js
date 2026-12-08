@@ -168,3 +168,35 @@ test('wallet de service : un service archivé n’est plus proposé', async () =
   assert.equal(r.body.error.code, 'unit_archived');
   for (const row of await auditLedger()) assert.equal(Number(row.total), 0, `grand livre ${row.currency} déséquilibré`);
 });
+
+test('relevé par service : mois, CSV et nom de fichier propres à chaque wallet', async () => {
+  const list = async (unit) => biz('GET', `/v1/me/statements${unit ? `?unit_id=${unit}` : ''}`);
+  const main = (await list()).body;
+  assert.deepEqual(main.accounts.map((a) => [a.name, a.archived]), [['Compte principal', false], ['Ventes', false], ['Livraison', true]],
+    'GET /v1/me/statements (src/routes/settings.js) : chaque service a son relevé, archivé compris');
+  assert.deepEqual(main.account, { id: 'main', name: 'Compte principal' });
+  const month = new Date().toISOString().slice(0, 7);
+  assert.equal(main.data.find((m) => m.month === month).count, 1, 'compte principal : sa seule recharge');
+  const ventes = (await list(S.ventes)).body;
+  assert.deepEqual(ventes.account, { id: S.ventes, name: 'Ventes' });
+  assert.equal(ventes.data.find((m) => m.month === month).count, 4, 'Ventes : recharge, envoi, conversion, retrait');
+  assert.deepEqual((await list(S.livraison)).body.data, [], 'Livraison (archivé, sans opération) : relevé vide mais consultable');
+
+  const csv = async (unit) => fetch(`${base}/v1/me/statements/${month}${unit ? `?unit_id=${unit}` : ''}`, { headers: { Authorization: `Bearer ${S.biz.token}` } });
+  const rv = await csv(S.ventes);
+  assert.equal(rv.status, 200);
+  assert.match(rv.headers.get('content-disposition'), new RegExp(`releve-pay243-${month}-ventes\\.csv`));
+  const rows = (await rv.text()).trim().split('\r\n');
+  assert.equal(rows.length, 1 + 4, 'en-tête + 4 opérations de Ventes');
+  assert.ok(rows.slice(1).some((l) => l.includes(';Retrait du service Ventes;') && l.endsWith(';-20,20')), 'retrait (versement) : net −(montant + frais) sur Ventes');
+  const rm = await csv();
+  assert.match(rm.headers.get('content-disposition'), new RegExp(`releve-pay243-${month}\\.csv`));
+  assert.equal((await rm.text()).trim().split('\r\n').length, 1 + 1, 'compte principal : sa recharge seulement');
+
+  const other = await business('Atelier Mbala', 'Rose Mbala');
+  const r = await api('GET', `/v1/me/statements?unit_id=${S.ventes}`, { token: other.token });
+  assert.equal(r.status, 404, 'relevé du service d’une autre entreprise');
+  assert.equal(r.body.error.code, 'unit_not_found');
+  assert.equal((await fetch(`${base}/v1/me/statements/${month}?unit_id=${S.ventes}`, { headers: { Authorization: `Bearer ${S.client.token}` } })).status, 404, 'compte personnel');
+  assert.deepEqual((await api('GET', '/v1/me/statements', { token: S.client.token })).body.accounts, [], 'compte personnel : pas de choix de compte');
+});

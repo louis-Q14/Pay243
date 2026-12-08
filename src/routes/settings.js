@@ -434,8 +434,9 @@ settingsRouter.post('/me/business', sensitive, async (req, res) => {
 
 // ---------- Données personnelles et relevés ----------
 // Le compte de l'utilisateur : pour une entreprise, son compte marchand (et ses anciens wallets personnels).
-async function userTransactions(user, { from, to } = {}) {
-  const ids = await accountWalletIds(user);
+async function userTransactions(user, { from, to, unit = null } = {}) {
+  const ids = await accountWalletIds(user, unit);
+  if (!ids.length) return []; // service sans aucune opération
   const marks = ids.map(() => '?').join(',');
   const range = from ? ' AND created_at >= ? AND created_at < ?' : '';
   const rows = await q.all(
@@ -471,15 +472,39 @@ settingsRouter.get('/me/export', sensitive, async (req, res) => {
   res.json(body);
 });
 
-/** Mois disponibles pour les relevés. */
+/**
+ * Service (sous-compte) d'un relevé : `unit_id` absent ou « main » → compte principal.
+ * Un service archivé garde ses relevés : sa comptabilité reste consultable.
+ */
+async function statementUnit(user, raw) {
+  if (raw == null || raw === '' || raw === 'main') return null;
+  const u = user.account_type === 'business'
+    ? await q.get(`SELECT u.* FROM merchant_units u JOIN merchants m ON m.id = u.merchant_id
+                    WHERE u.id=? AND m.owner_user_id=?`, String(raw), user.id)
+    : null;
+  if (!u) throw new HttpError(404, 'unit_not_found', 'Service introuvable.');
+  return u;
+}
+
+/** Comptes ayant leur propre relevé : le compte principal puis chaque service, archivés compris (vide sans service). */
+async function statementAccounts(user) {
+  if (user.account_type !== 'business') return [];
+  const units = await q.all(`SELECT u.id, u.name, u.archived_at FROM merchant_units u JOIN merchants m ON m.id = u.merchant_id
+                              WHERE m.owner_user_id=? ORDER BY u.created_at`, user.id);
+  if (!units.length) return [];
+  return [{ id: 'main', name: 'Compte principal', archived: false }, ...units.map((u) => ({ id: u.id, name: u.name, archived: !!u.archived_at }))];
+}
+
+/** Mois disponibles pour les relevés (du compte principal ou d'un service). */
 settingsRouter.get('/me/statements', async (req, res) => {
-  const ids = await accountWalletIds(req.user);
+  const unit = await statementUnit(req.user, req.query.unit_id);
+  const ids = await accountWalletIds(req.user, unit);
   const marks = ids.map(() => '?').join(',');
-  const rows = await q.all(
+  const rows = ids.length ? await q.all(
     `SELECT substr(created_at, 1, 7) AS month, COUNT(*)::int AS count FROM transactions
      WHERE from_wallet IN (${marks}) OR to_wallet IN (${marks}) GROUP BY 1 ORDER BY 1 DESC`, ...ids, ...ids,
-  );
-  res.json({ data: rows });
+  ) : [];
+  res.json({ data: rows, account: { id: unit?.id || 'main', name: unit?.name || 'Compte principal' }, accounts: await statementAccounts(req.user) });
 });
 
 /** Relevé mensuel au format CSV (séparateur « ; », lisible par Excel en français). Dates dans le fuseau du compte. */
@@ -488,7 +513,8 @@ settingsRouter.get('/me/statements/:month', async (req, res) => {
   if (!m || +m[2] < 1 || +m[2] > 12) throw new HttpError(400, 'invalid_month', 'Mois au format AAAA-MM.');
   const from = new Date(Date.UTC(+m[1], +m[2] - 1, 1)).toISOString();
   const to = new Date(Date.UTC(+m[1], +m[2], 1)).toISOString();
-  const txns = await userTransactions(req.user, { from, to });
+  const unit = await statementUnit(req.user, req.query.unit_id);
+  const txns = await userTransactions(req.user, { from, to, unit });
   const tz = req.user.timezone || 'Africa/Kinshasa';
   const date = new Intl.DateTimeFormat('fr-FR', { timeZone: tz, dateStyle: 'short', timeStyle: 'short' });
   // Texte libre (description, contrepartie) : neutralise l'injection de formules dans Excel. Les montants restent numériques.
@@ -506,7 +532,9 @@ settingsRouter.get('/me/statements/:month', async (req, res) => {
     const nums = [amount(t.amount, t.direction), t.fee ? amount(t.fee, 'debit') : '', signed(t.net)].map((v) => cell(v, false));
     lines.push([...texts, ...nums].join(';'));
   }
-  res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="releve-pay243-${req.params.month}.csv"` });
+  // Nom de fichier ASCII : le nom du service sans accents ni espaces.
+  const slug = unit ? `-${unit.name.normalize('NFD').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').toLowerCase() || unit.id}` : '';
+  res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="releve-pay243-${req.params.month}${slug}.csv"` });
   res.send(`﻿${lines.join('\r\n')}\r\n`);
 });
 
