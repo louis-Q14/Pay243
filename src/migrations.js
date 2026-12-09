@@ -722,4 +722,23 @@ CREATE UNIQUE INDEX uq_admin_badges_badge_no ON admin_badges (badge_no);
 ALTER TABLE merchants ADD COLUMN fee_overrides TEXT;
 `,
   },
+  {
+    version: 25,
+    name: "paiements et remboursements d'un service : l'acheteur voit le nom du service, jamais celui de l'entreprise mère",
+    // Opérations déjà enregistrées : contrepartie et libellés par défaut (« Paiement X », « Remboursement X… ») passent au nom du service.
+    sql: `
+UPDATE transactions t SET metadata = jsonb_set(t.metadata::jsonb, '{counterparty}', to_jsonb(u.name))::text
+  FROM payments p JOIN merchant_units u ON u.id = p.unit_id
+  WHERE t.payment_id = p.id AND t.type IN ('payment', 'refund') AND t.metadata IS NOT NULL AND t.metadata::jsonb ? 'counterparty';
+UPDATE transactions t SET description = 'Paiement ' || u.name
+  FROM payments p JOIN merchant_units u ON u.id = p.unit_id JOIN merchants m ON m.id = p.merchant_id
+  WHERE t.payment_id = p.id AND t.type = 'payment' AND t.description = 'Paiement ' || m.name;
+UPDATE transactions t SET description = 'Remboursement ' || u.name || substr(t.description, length('Remboursement ' || m.name) + 1)
+  FROM payments p JOIN merchant_units u ON u.id = p.unit_id JOIN merchants m ON m.id = p.merchant_id
+  WHERE t.payment_id = p.id AND t.type = 'refund' AND left(t.description, length('Remboursement ' || m.name)) = 'Remboursement ' || m.name;
+UPDATE transactions t SET description = 'Remboursement Protection des achats — ' || u.name
+  FROM payments p JOIN merchant_units u ON u.id = p.unit_id JOIN merchants m ON m.id = p.merchant_id
+  WHERE t.payment_id = p.id AND t.type = 'refund' AND t.description = 'Remboursement Protection des achats — ' || m.name;
+`,
+  },
 ];

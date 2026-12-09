@@ -137,7 +137,14 @@ test('services : clé API d’un service — paiements, solde et liste limités 
   const p = await api('POST', '/v1/payments', { token: sk, body: { amount: 4000, currency: 'USD', description: 'Frais de livraison' } });
   assert.equal(p.status, 201);
   assert.equal(p.body.unit_id, S.livraison, 'une clé de service crée des paiements pour ce service');
+  // L'acheteur voit le service, jamais l'entreprise mère : page de paiement, historique, détail.
+  const view = (await api('GET', `/v1/checkout/${p.body.id}`, { token: S.buyer })).body;
+  assert.equal(view.merchant.name, 'Livraisons', 'page de paiement : nom du service');
   assert.equal((await pay(p.body.id)).status, 200);
+  const hist = (await api('GET', '/v1/transactions', { token: S.buyer })).body.data.find((t) => t.payment_id === p.body.id || t.metadata?.counterparty === 'Livraisons');
+  assert.ok(hist, 'paiement présent dans l’historique de l’acheteur');
+  assert.ok(!JSON.stringify(hist).includes('Groupe Lukeni'), `l’historique ne montre pas l’entreprise mère : ${JSON.stringify(hist)}`);
+  assert.ok(JSON.stringify(hist).includes('Livraisons'), 'l’historique montre le service');
   const bal = (await api('GET', '/v1/balance', { token: sk })).body;
   assert.equal(bal.unit_id, S.livraison);
   assert.equal(bal.available.find((a) => a.currency === 'USD').amount, 4000 - 100, 'le solde de la clé est celui du service');

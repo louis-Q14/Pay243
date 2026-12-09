@@ -38,6 +38,10 @@ function cleanMessage(body) {
 
 const ACTIVE = ['open', 'claim'];
 
+/** Nom montré pour le vendeur d'un litige : le service qui a encaissé l'achat, sinon le marchand (jamais l'entreprise mère d'un service). */
+const payeeOfDispute = (d) => q.get(`SELECT COALESCE(u.name, m.name) AS name FROM merchants m
+  LEFT JOIN payments p ON p.id = ? LEFT JOIN merchant_units u ON u.id = p.unit_id WHERE m.id = ?`, d.payment_id, d.merchant_id);
+
 /** Rôle de l'utilisateur dans le litige : acheteur, vendeur (titulaire de l'espace marchand) ou aucun. */
 async function roleOf(d, user) {
   if (d.user_id === user.id) return 'buyer';
@@ -47,7 +51,7 @@ async function roleOf(d, user) {
 
 async function disputeView(d, role) {
   const p = await q.get('SELECT description, amount, paid_at, method FROM payments WHERE id=?', d.payment_id);
-  const m = await q.get('SELECT name FROM merchants WHERE id=?', d.merchant_id);
+  const m = await payeeOfDispute(d);
   const buyer = await q.get('SELECT full_name FROM users WHERE id=?', d.user_id);
   return { ...serializeDispute(d), role, merchant_name: m?.name || null, buyer_name: buyer?.full_name || null,
     payment: p ? { description: p.description, amount: Number(p.amount), paid_at: p.paid_at, method: p.method } : null };
@@ -136,7 +140,7 @@ async function refundBuyer(d, p) {
   const buyer = await q.get('SELECT id, account_type FROM users WHERE id=?', d.user_id);
   const to = await accountWallet(buyer, d.currency);
   const hold = await systemWallet('dispute_hold', d.currency);
-  const m = await q.get('SELECT name FROM merchants WHERE id=?', d.merchant_id);
+  const m = await payeeOfDispute(d);
   const t = await createTxn({ type: 'refund', status: 'succeeded', amount, currency: d.currency, method: 'wallet', from_wallet: hold.id, to_wallet: to.id,
     merchant_id: d.merchant_id, payment_id: p.id, description: `Remboursement Protection des achats — ${m?.name || 'marchand'}`,
     metadata: { dispute_id: d.id, counterparty: m?.name || null } });

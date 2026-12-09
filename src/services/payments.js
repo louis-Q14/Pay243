@@ -17,6 +17,17 @@ import { feesOf, merchantFees } from './merchantFees.js';
 export const getPayment = (id) => q.get('SELECT * FROM payments WHERE id=?', id);
 const lockPayment = (id) => q.get('SELECT * FROM payments WHERE id=? FOR UPDATE', id);
 const merchantOf = (p) => q.get('SELECT * FROM merchants WHERE id=?', p.merchant_id);
+/**
+ * Nom montré à l'acheteur : celui du service qui encaisse (sous-compte de l'entreprise), sinon celui du marchand.
+ * Un paiement fait à un service ne montre jamais le nom de l'entreprise mère.
+ */
+export async function payeeName(p, merchant) {
+  if (p.unit_id) {
+    const u = await q.get('SELECT name FROM merchant_units WHERE id=?', p.unit_id);
+    if (u) return u.name;
+  }
+  return (merchant || await merchantOf(p))?.name || '';
+}
 
 export function serializePayment(p) {
   return {
@@ -233,11 +244,12 @@ export async function payWithWallet(paymentId, user, pin) {
     // Payeur entreprise : le paiement part de son compte marchand (plafond du titulaire, argent des vendeurs réservé).
     const business = w.owner_type === 'merchant';
     if (business) await assertWithdrawal(w.owner_id, p.currency, total, 'platform_revenue', Number(w.balance));
+    const payee = await payeeName(p, merchant);
     const txn = await createTxn({
       type: 'payment', status: 'pending', amount: total, currency: p.currency, method: 'wallet',
       from_wallet: w.id, to_wallet: (await paymentWallet(p)).id,
       merchant_id: p.merchant_id, payment_id: p.id,
-      description: p.description || `Paiement ${merchant.name}`, metadata: { counterparty: merchant.name, protection_fee: protection, ...(business ? { initiated_by: user.id } : {}) },
+      description: p.description || `Paiement ${payee}`, metadata: { counterparty: payee, protection_fee: protection, ...(business ? { initiated_by: user.id } : {}) },
     });
     await setPayment(p.id, { customer_user_id: user.id });
     await settlePayment(p.id, txn);
@@ -253,13 +265,14 @@ export async function payWithMobileMoney(paymentId, phone, operator, user = null
   const merchant = await merchantOf(p);
   const protection = protectionFor(p.amount, user, merchant);
   await claimPayment(p, { payer_phone: r.phone, payer_operator: r.operator, customer_user_id: user?.id || null, last_error: null });
+  const payee = await payeeName(p, merchant);
   let txn;
   try {
     txn = await startCollection({
       type: 'payment', phone: r.phone, operator: r.operator, amount: Number(p.amount) + protection, currency: p.currency,
       toWalletId: (await paymentWallet(p)).id,
       paymentId: p.id, merchantId: p.merchant_id,
-      description: p.description || `Paiement ${merchant.name}`, metadata: { counterparty: merchant.name, protection_fee: protection },
+      description: p.description || `Paiement ${payee}`, metadata: { counterparty: payee, protection_fee: protection },
     });
   } catch (e) {
     if (e.code !== 'provider_error') await onPaymentCollectionFailed(p.id, e.message); // erreur avant l'envoi : on libère
@@ -285,12 +298,13 @@ export async function payWithCard(paymentId, { user, cardId, token, pin }) {
   const protection = protectionFor(p.amount, user, merchant);
   const total = Number(p.amount) + protection;
   await claimPayment(p, { customer_user_id: user?.id || null, last_error: null });
+  const payee = await payeeName(p, merchant);
   const txn = await createTxn({
     type: 'payment', status: 'pending', amount: total, currency: p.currency, method: 'card',
     from_wallet: (await systemWallet('float_card', p.currency)).id,
     to_wallet: (await paymentWallet(p)).id,
     merchant_id: p.merchant_id, payment_id: p.id, provider: cardProcessor().name,
-    description: p.description || `Paiement ${merchant.name}`, metadata: { counterparty: merchant.name, protection_fee: protection },
+    description: p.description || `Paiement ${payee}`, metadata: { counterparty: payee, protection_fee: protection },
   });
   let res;
   try {
@@ -356,14 +370,15 @@ export async function refundPayment(paymentId, merchant, rawAmount, reason) {
   if (amount > remaining) throw new HttpError(400, 'amount_too_large', `Montant remboursable restant : ${remaining}.`);
   const mWallet = await paymentWallet(p);
   if (mWallet.balance < amount) throw new HttpError(402, 'insufficient_funds', 'Solde marchand insuffisant pour ce remboursement.');
-  const description = `Remboursement ${merchant.name}${reason ? ` — ${String(reason).slice(0, 80)}` : ''}`;
+  const payee = await payeeName(p, merchant); // l'acheteur voit le service qui l'a remboursé, jamais l'entreprise mère
+  const description = `Remboursement ${payee}${reason ? ` — ${String(reason).slice(0, 80)}` : ''}`;
 
   if (p.method === 'wallet') {
     return tx(async () => {
       await reserveRefund(p, amount);
       const customer = await q.get('SELECT id, account_type FROM users WHERE id=?', p.customer_user_id);
       const to = await accountWallet(customer, p.currency);
-      const t = await createTxn({ type: 'refund', status: 'succeeded', amount, currency: p.currency, method: 'wallet', from_wallet: mWallet.id, to_wallet: to.id, merchant_id: merchant.id, payment_id: p.id, description, metadata: { counterparty: merchant.name } });
+      const t = await createTxn({ type: 'refund', status: 'succeeded', amount, currency: p.currency, method: 'wallet', from_wallet: mWallet.id, to_wallet: to.id, merchant_id: merchant.id, payment_id: p.id, description, metadata: { counterparty: payee } });
       await move(t.id, mWallet.id, to.id, amount); // solde insuffisant -> tout est annulé, réservation comprise
       await enqueueEvent(merchant.id, 'payment.refunded', { ...serializePayment(await getPayment(p.id)), refund: refundObject(t, p) });
       return refundObject(t, p);
@@ -374,7 +389,7 @@ export async function refundPayment(paymentId, merchant, rawAmount, reason) {
     const floatCard = await systemWallet('float_card', p.currency);
     const t = await tx(async () => {
       await reserveRefund(p, amount);
-      const created = await createTxn({ type: 'refund', status: 'pending', amount, currency: p.currency, method: 'card', from_wallet: mWallet.id, to_wallet: floatCard.id, merchant_id: merchant.id, payment_id: p.id, description, metadata: { counterparty: merchant.name } });
+      const created = await createTxn({ type: 'refund', status: 'pending', amount, currency: p.currency, method: 'card', from_wallet: mWallet.id, to_wallet: floatCard.id, merchant_id: merchant.id, payment_id: p.id, description, metadata: { counterparty: payee } });
       await move(created.id, mWallet.id, floatCard.id, amount);
       return created;
     });
@@ -453,7 +468,7 @@ export async function publicCheckoutView(p) {
   const m = await merchantOf(p);
   return {
     id: p.id,
-    merchant: { name: m.name },
+    merchant: { name: await payeeName(p, m) }, // service qui encaisse, sinon le marchand
     amount: p.amount,
     currency: p.currency,
     description: p.description,
