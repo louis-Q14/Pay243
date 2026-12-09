@@ -12,6 +12,7 @@ import { assertWithdrawal, parseBreakdown, splitOf } from './paymentSplit.js';
 import { accountWallet } from '../accounts.js';
 import { enqueueEvent } from './webhooks.js';
 import { paymentWallet } from './merchantUnits.js';
+import { feesOf, merchantFees } from './merchantFees.js';
 
 export const getPayment = (id) => q.get('SELECT * FROM payments WHERE id=?', id);
 const lockPayment = (id) => q.get('SELECT * FROM payments WHERE id=? FOR UPDATE', id);
@@ -172,10 +173,11 @@ async function claimPayment(p, fields) {
 }
 
 /**
- * Protection des achats : 1,2 % payés par l'acheteur connecté à son compte Pay243, en plus du prix.
- * Un payeur sans compte (Mobile Money ou carte en invité) n'est pas couvert et ne paie rien de plus.
+ * Protection des achats : payée par l'acheteur connecté à son compte Pay243, en plus du prix, au taux du marchand
+ * (son réglage propre, sinon celui de la plateforme). Un payeur sans compte (Mobile Money ou carte en invité)
+ * n'est pas couvert et ne paie rien de plus.
  */
-export const protectionFor = (amount, user) => (user && config.fees.protectionEnabled !== false ? percentFee(Number(amount), config.fees.protectionPercent) : 0);
+export const protectionFor = (amount, user, merchant) => (user && config.fees.protectionEnabled !== false ? percentFee(Number(amount), feesOf(merchant).protection_percent) : 0);
 
 /**
  * Crédite le marchand (montant du paiement), prélève sa commission, verse la protection payée par l'acheteur
@@ -188,7 +190,7 @@ export async function settlePayment(paymentId, txn) {
       throw new HttpError(409, 'already_paid', `Paiement ${p.id} déjà réglé : encaissement ${txn.id} à rembourser au payeur.`);
     }
     const merchantWallet = await paymentWallet(p);
-    const fee = percentFee(p.amount, config.fees.merchantPercent);
+    const fee = percentFee(p.amount, (await merchantFees(p.merchant_id)).merchant_percent); // commission propre au marchand, sinon celle de la plateforme
     const protection = Math.max(0, Number(txn.amount) - Number(p.amount));
     await move(txn.id, txn.from_wallet, merchantWallet.id, Number(p.amount));
     await move(txn.id, txn.from_wallet, (await systemWallet('protection_fund', p.currency)).id, protection);
@@ -221,7 +223,7 @@ export async function payWithWallet(paymentId, user, pin) {
     const p = await lockPayment(paymentId); // revérifié sous verrou
     await assertPayable(p);
     await lockUsers(user.id);
-    const protection = protectionFor(p.amount, user);
+    const protection = protectionFor(p.amount, user, merchant);
     const total = Number(p.amount) + protection;
     await checkOutgoing(user, p.currency, total);
     const w = await lockWallet((await accountWallet(user, p.currency)).id);
@@ -249,7 +251,7 @@ export async function payWithMobileMoney(paymentId, phone, operator, user = null
   await assertPayable(p);
   const r = resolveOperator(phone, operator);
   const merchant = await merchantOf(p);
-  const protection = protectionFor(p.amount, user);
+  const protection = protectionFor(p.amount, user, merchant);
   await claimPayment(p, { payer_phone: r.phone, payer_operator: r.operator, customer_user_id: user?.id || null, last_error: null });
   let txn;
   try {
@@ -280,7 +282,7 @@ export async function payWithCard(paymentId, { user, cardId, token, pin }) {
   }
   if (!cardToken) throw new HttpError(400, 'missing_card', 'Fournissez card_id (carte enregistrée) ou token (jeton de carte).');
   const merchant = await merchantOf(p);
-  const protection = protectionFor(p.amount, user);
+  const protection = protectionFor(p.amount, user, merchant);
   const total = Number(p.amount) + protection;
   await claimPayment(p, { customer_user_id: user?.id || null, last_error: null });
   const txn = await createTxn({

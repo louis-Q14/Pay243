@@ -13,6 +13,7 @@ import { assertNoRecentSimSwap } from '../services/simSwap.js';
 import { assertWithdrawal, purposeOf } from '../services/paymentSplit.js';
 import { startBankWithdrawal } from '../services/bankWithdrawals.js';
 import { appUrl, notifyUser } from '../services/notify.js';
+import { merchantFees } from '../services/merchantFees.js';
 import { HttpError, assertAmount, assertCurrency, formatMoney, isEmail, newId, normalizeEmail, normalizePhone, now, percentFee } from '../util.js';
 
 import { requireComplete } from '../services/accountSecurity.js';
@@ -51,14 +52,17 @@ const payoutMeta = (req, unit, purpose, split) => ({ initiated_by: req.user.id, 
 walletRouter.get('/wallets', async (req, res) => {
   const unit = await unitOf(req);
   const data = [];
+  let merchantId = unit?.merchant_id;
   for (const c of config.currencies) {
     const w = await accountWallet(req.user, c, unit);
+    if (w.owner_type === 'merchant') merchantId = w.owner_id;
     data.push({ id: w.id, object: 'wallet', currency: c, balance: w.balance });
   }
+  const fees = await merchantFees(merchantId); // compte entreprise : ses frais propres ; particulier : ceux de la plateforme
   const accounts = await accountChoices(req.user);
   res.json({
     data, account: { id: unit?.id || 'main', name: unit?.name || 'Compte principal', account_no: unit ? unit.account_no || null : null }, accounts,
-    fx: { usd_to_cdf: config.fx.usdToCdf, spread_percent: config.fx.spreadPercent }, protection: { enabled: config.fees.protectionEnabled !== false, percent: config.fees.protectionPercent },
+    fx: { usd_to_cdf: config.fx.usdToCdf, spread_percent: fees.spread_percent }, withdrawal_percent: fees.withdrawal_percent, protection: { enabled: config.fees.protectionEnabled !== false, percent: config.fees.protectionPercent },
   });
 });
 
@@ -195,11 +199,11 @@ walletRouter.post('/withdrawals', idem, async (req, res) => {
   const currency = assertCurrency(req.body?.currency);
   await verifyPin(req.user, pin);
   await assertNoRecentSimSwap(req.user, 'withdrawal');
-  const fee = percentFee(amount, config.fees.withdrawalPercent);
   const wallet = await accountWallet(req.user, currency, unit);
   // Retrait depuis le compte d'une entreprise : un versement de son espace marchand (argent des vendeurs réservé).
   // Depuis un service : son propre solde seulement.
   const merchantId = unit ? unit.merchant_id : wallet.owner_type === 'merchant' ? wallet.owner_id : undefined;
+  const fee = percentFee(amount, (await merchantFees(merchantId)).withdrawal_percent); // frais propres à l'entreprise, sinon ceux de la plateforme
   const reserved = merchantId && !unit; // seul le compte principal peut détenir l'argent des vendeurs
   const purpose = purposeOf(req.body?.purpose);
   const split = reserved && (await assertWithdrawal(merchantId, currency, amount + fee, purpose, Number(wallet.balance))).has_split;
@@ -229,11 +233,13 @@ walletRouter.post('/conversions', idem, async (req, res) => {
   const amount = assertAmount(req.body?.amount);
   const unit = await unitOf(req);
   await verifyPin(req.user, pin);
+  const src = await accountWallet(req.user, from, unit);
+  // Marge de change : celle de l'entreprise si elle en a une, sinon celle de la plateforme.
+  const spreadPercent = (await merchantFees(unit ? unit.merchant_id : src.owner_type === 'merchant' ? src.owner_id : null)).spread_percent;
   const rate = config.fx.usdToCdf;
-  const spread = 1 - config.fx.spreadPercent / 100;
+  const spread = 1 - spreadPercent / 100;
   const converted = Math.floor((from === 'USD' ? amount * rate : amount / rate) * spread);
   if (converted <= 0) throw new HttpError(400, 'amount_too_small', 'Montant trop faible pour être converti.');
-  const src = await accountWallet(req.user, from, unit);
   const dst = await accountWallet(req.user, to, unit); // un service convertit dans son propre wallet
   const poolFrom = await systemWallet('fx_pool', from);
   const poolTo = await systemWallet('fx_pool', to);
@@ -242,7 +248,7 @@ walletRouter.post('/conversions', idem, async (req, res) => {
     if (src.owner_type === 'merchant') await assertWithdrawal(src.owner_id, from, amount, 'platform_revenue', Number((await lockWallet(src.id)).balance));
     const t = await createTxn({
       type: 'conversion', status: 'succeeded', amount, currency: from, method: 'wallet', from_wallet: src.id, to_wallet: dst.id,
-      description: `Conversion ${from} → ${to}${unit ? ` · ${unit.name}` : ''}`, metadata: { to_currency: to, to_amount: converted, rate, spread_percent: config.fx.spreadPercent, ...(unit ? { unit: unit.id } : {}) },
+      description: `Conversion ${from} → ${to}${unit ? ` · ${unit.name}` : ''}`, metadata: { to_currency: to, to_amount: converted, rate, spread_percent: spreadPercent, ...(unit ? { unit: unit.id } : {}) },
     });
     await move(t.id, src.id, poolFrom.id, amount);
     await move(t.id, poolTo.id, dst.id, converted);

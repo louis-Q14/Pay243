@@ -204,6 +204,14 @@
   .login-card input[aria-invalid="true"] { border-color: var(--err); box-shadow: 0 0 0 2px var(--err-bg); }
   .login-card label.req::after { content: " *"; color: var(--err); }
   .field-err { color: var(--err); font-size: 13px; margin: 6px 0 0; }
+  /* ---------- Frais propres à un marchand ---------- */
+  .modal input[aria-invalid="true"], .modal textarea[aria-invalid="true"] { border-color: var(--err); box-shadow: 0 0 0 2px var(--err-bg); }
+  .modal label.req::after { content: " *"; color: var(--err); }
+  .fee-row .row { display: flex; gap: 8px; align-items: center; }
+  .fee-row .row input { flex: 1; }
+  .fee-row small { display: block; color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .fees-cell { font-size: 13px; }
+  .fees-cell div { white-space: nowrap; }
   /* ---------- Connexion par badge (QR code) ---------- */
   .scan-box { position: relative; z-index: 1; margin-top: 18px; }
   .scan { position: relative; aspect-ratio: 1; background: #000; border: 1px solid var(--line-2); overflow: hidden; }
@@ -333,7 +341,7 @@ async function api(method, path, body, raw) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
     if (r.status === 401 && TOKEN) { logout(); }
-    throw Object.assign(new Error(j.error?.message || 'Erreur réseau'), { code: j.error?.code, status: r.status });
+    throw Object.assign(new Error(j.error?.message || 'Erreur réseau'), { code: j.error?.code, status: r.status, details: j.error?.details });
   }
   return j;
 }
@@ -1016,6 +1024,62 @@ async function renderCommissions() {
 const ACCESS = { none: ['Non demandé', ''], requested: ['Demande en attente', 'warn'], enabled: ['Activé', 'ok'], rejected: ['Refusé', 'err'], disabled: ['Désactivé', 'err'] };
 const accessPill = (s) => (s ? `<span class="pill ${ACCESS[s]?.[1] || ''}">${esc(ACCESS[s]?.[0] || s)}</span>` : '');
 let M_FILTER = { q: '', access: '' };
+const pct = (v) => `${Number(v).toLocaleString('fr-FR', { maximumFractionDigits: 3 })} %`;
+const FEE_SHORT = { merchant_percent: 'Commission', protection_percent: 'Protection', withdrawal_percent: 'Retraits', spread_percent: 'Change' };
+/** Frais d'un marchand dans la liste : ses frais propres en or, les autres suivent la plateforme. */
+function feesCell(m) {
+  const own = m.fees.filter((f) => f.own != null);
+  if (!own.length) return '<div class="muted">Frais de la plateforme</div>';
+  return `<span class="pill warn">Frais propres</span>${own.map((f) => `<div>${esc(FEE_SHORT[f.key] || f.label)} <b>${pct(f.own)}</b> <span class="muted">(plateforme ${pct(f.platform)})</span></div>`).join('')}`;
+}
+/** Réglage des frais d'un marchand : champ vide = valeur de la plateforme. Erreur sous le champ fautif, encadré, avec astérisque. */
+function feesDialog(m, reload) {
+  const bg = document.createElement('div'); bg.className = 'modal-bg';
+  const num = (v) => (v == null ? '' : String(v).replace('.', ','));
+  bg.innerHTML = `<form class="modal" novalidate><h3>Frais de ${esc(m.name)}</h3>
+    <p class="muted" style="font-size:14px">Ces frais ne s'appliquent qu'à ce compte entreprise. Laissez un champ vide pour suivre la valeur de la plateforme (Paramètres). Le changement est immédiat et journalisé.</p>
+    ${m.fees.map((f) => `<div class="fee-row"><label for="fee-${f.key}">${esc(f.label)}</label>
+      <div class="row"><input id="fee-${f.key}" name="${f.key}" inputmode="decimal" autocomplete="off" value="${num(f.own)}" placeholder="Plateforme : ${num(f.platform)}" aria-describedby="fee-${f.key}-err"><span class="muted">%</span></div>
+      <small>${f.own != null ? `Frais propre · plateforme ${pct(f.platform)}` : `Suit la plateforme : ${pct(f.platform)}`} · de 0 à ${f.max} %</small>
+      <div class="field-err" id="fee-${f.key}-err" hidden></div></div>`).join('')}
+    <label for="fee-reason">Motif (journalisé)</label><textarea id="fee-reason" name="reason" aria-describedby="fee-reason-err"></textarea>
+    <div class="field-err" id="fee-reason-err" hidden></div>
+    <div class="foot"><button type="button" class="btn light" data-x>Annuler</button><button class="btn">Enregistrer</button></div></form>`;
+  document.body.appendChild(bg);
+  const form = $('form', bg);
+  const close = () => bg.remove();
+  bg.onclick = (e) => { if (e.target === bg || e.target.closest('[data-x]')) close(); };
+  const fieldErr = (name, msg) => {
+    const el = form.elements[name]; const id = name === 'reason' ? 'fee-reason' : `fee-${name}`;
+    el.setAttribute('aria-invalid', msg ? 'true' : 'false');
+    $(`label[for="${id}"]`, form).classList.toggle('req', !!msg);
+    const box = $(`#${id}-err`, form); box.hidden = !msg; box.textContent = msg || '';
+  };
+  for (const el of form.elements) if (el.name) el.oninput = () => fieldErr(el.name);
+  form.onsubmit = (e) => { e.preventDefault(); run(e.submitter, async () => {
+    const fees = {}; let first = null;
+    for (const f of m.fees) {
+      const raw = form.elements[f.key].value.trim();
+      const n = Number(raw.replace(',', '.'));
+      if (raw && (!Number.isFinite(n) || n < 0 || n > f.max)) { fieldErr(f.key, `Saisissez un pourcentage entre 0 et ${f.max}, ou laissez vide pour la valeur de la plateforme.`); first ??= f.key; continue; }
+      fieldErr(f.key);
+      const next = raw ? n : null;
+      if (next !== f.own) fees[f.key] = next;
+    }
+    const reason = form.elements.reason.value.trim();
+    if (reason.length < 5) { fieldErr('reason', 'Indiquez le motif du changement (5 caractères au moins).'); first ??= 'reason'; } else fieldErr('reason');
+    if (first) return form.elements[first].focus();
+    if (!Object.keys(fees).length) return toast('Aucune modification.');
+    try {
+      await api('PUT', `/merchants/${m.id}/fees`, { fees, reason });
+    } catch (x) {
+      if (x.details?.field && form.elements[x.details.field]) { fieldErr(x.details.field, x.message); form.elements[x.details.field].focus(); return; }
+      throw x;
+    }
+    close(); toast('Frais du marchand enregistrés.'); await reload();
+  }); };
+  setTimeout(() => form.elements[m.fees[0].key].focus(), 30);
+}
 async function renderMerchants() {
   $('#view').innerHTML = `<p class="muted" style="margin:-6px 0 14px">L'espace marchand (encaissements, liens de paiement, clés API) est réservé aux comptes entreprise et n'est ouvert qu'après activation par l'équipe, sur demande du titulaire.</p>
     <form class="toolbar" id="f-m"><input name="q" placeholder="Nom commercial, email du titulaire ou n° marchand (…|MCH|…)" value="${esc(M_FILTER.q)}">
@@ -1026,11 +1090,13 @@ async function renderMerchants() {
     const r = await api('GET', '/merchants?' + new URLSearchParams(Object.entries(M_FILTER).filter(([, v]) => v)));
     badge('merchants', r.summary.requested);
     const manage = can('merchants.manage');
-    $('#m-list').innerHTML = r.data.length ? `<table class="m-tbl"><thead><tr><th>Marchand</th><th>Titulaire</th><th>Accès</th><th class="num">Soldes</th><th>Clés · paiements</th><th></th></tr></thead><tbody>${r.data.map((m) => `<tr>
+    const editFees = can('settings.manage');
+    $('#m-list').innerHTML = r.data.length ? `<table class="m-tbl"><thead><tr><th>Marchand</th><th>Titulaire</th><th>Accès</th><th class="num">Soldes</th><th>Frais</th><th>Clés · paiements</th><th></th></tr></thead><tbody>${r.data.map((m) => `<tr>
       <td><b>${esc(m.name)}</b> ${m.suspended_at ? '<span class="pill err">suspendu</span>' : ''}<div class="muted mono" title="${esc(m.id)}">${esc(m.account_no || m.id)}</div><div class="muted">créé le ${dt(m.created_at)}</div></td>
       <td>${esc(m.owner_name)}<div class="muted">${esc(m.owner_email || '')}</div><div class="muted">${m.owner_account_type === 'business' ? 'Compte entreprise' : '<b style="color:var(--err)">Compte particulier</b>'} · ${m.owner_activated ? 'identité vérifiée' : '<span style="color:var(--warn)">identité non vérifiée</span>'}</div></td>
       <td class="wrap">${accessPill(m.access_status)}${m.access_status === 'requested' ? `<div class="muted">demandé le ${dt(m.access_requested_at)}</div>` : m.access_decided_at ? `<div class="muted">le ${dt(m.access_decided_at)}</div>` : ''}${m.access_request ? `<div style="margin-top:4px;font-size:13px;max-width:280px;white-space:pre-wrap;overflow-wrap:anywhere">« ${esc(m.access_request)} »</div>` : ''}${m.access_note && m.access_status !== 'enabled' ? `<div class="muted">Motif : ${esc(m.access_note)}</div>` : ''}</td>
       <td class="num">${m.balances.map((b) => fmt(b.balance, b.currency)).join('<br>') || '—'}</td>
+      <td class="fees-cell">${feesCell(m)}${editFees && m.owner_account_type === 'business' ? `<div><button class="btn light sm" style="margin-top:6px" data-fees="${esc(m.id)}">Régler les frais</button></div>` : ''}</td>
       <td>${m.active_keys} clé(s) active(s)<div class="muted">${m.paid_payments} paiement(s) reçu(s)</div>${m.webhook_url ? `<div class="muted">${esc(m.webhook_url)}</div>` : ''}</td>
       <td>${manage ? `<div class="actions">${m.access_status === 'enabled'
         ? `<button class="btn light sm" data-acc="disable" data-id="${esc(m.id)}">Désactiver</button>`
@@ -1048,6 +1114,7 @@ async function renderMerchants() {
       const v = await dialog({ title, text, fields: [reasonField()], confirm: { enable: 'Activer', reject: 'Refuser', disable: 'Désactiver' }[act], danger: act !== 'enable' });
       if (v) run(b, async () => { await api('POST', `/merchants/${b.dataset.id}/access`, { action: act, ...v }); toast({ enable: 'Espace marchand activé', reject: 'Demande refusée', disable: 'Espace marchand désactivé' }[act]); await load(); });
     });
+    $$('[data-fees]').forEach((b) => b.onclick = () => feesDialog(r.data.find((x) => x.id === b.dataset.fees), load));
     $$('[data-ma]').forEach((b) => b.onclick = async () => {
       const titles = { suspend: 'Suspendre ce marchand ?', reactivate: 'Lever la suspension de ce marchand ?', 'revoke-keys': 'Révoquer toutes les clés API ?' };
       const texts = { suspend: 'Ses appels API seront refusés tant qu’il est suspendu.', 'revoke-keys': 'Le marchand devra générer de nouvelles clés depuis son espace.' };
@@ -1389,7 +1456,7 @@ async function renderSettings() {
   const env = r.environment;
   $('#view').innerHTML = `
     ${manage ? '' : '<div class="notice">Lecture seule : seul un super administrateur peut modifier ces paramètres.</div>'}
-    <div class="card"><h2>Change et frais</h2><div class="settings-grid">${[...by('fx.'), ...by('fees.')].map(field).join('')}</div></div>
+    <div class="card"><h2>Change et frais</h2><p class="muted" style="margin-top:-6px">Valeurs de la plateforme : elles s'appliquent aux comptes particuliers et aux marchands sans frais propres. Les frais d'un compte entreprise se règlent un par un dans Marchands &gt; Régler les frais.</p><div class="settings-grid">${[...by('fx.'), ...by('fees.')].map(field).join('')}</div></div>
     <div class="card"><h2>Plafonds par niveau de vérification</h2>${[1, 2, 3].map((l) => `<h3 style="margin-top:${l > 1 ? 14 : 0}px">Niveau ${l}</h3><div class="settings-grid">${by(`kyc.${l}.`).map(field).join('')}</div>`).join('')}</div>
     <div class="card"><h2>Inscriptions</h2><div class="settings-grid">${by('signup.').map(field).join('')}</div></div>
     ${manage ? '<div class="actions" style="margin-bottom:16px"><button class="btn blue" id="save-settings">Enregistrer les modifications</button></div>' : ''}
@@ -1414,7 +1481,7 @@ async function renderSettings() {
 // =====================================================================
 //  Journal d'audit
 // =====================================================================
-const ACTIONS = { 'badge.login': 'Connexion (badge)', 'badge.create': 'Badge créé', 'badge.revoke': 'Badge révoqué', 'staff.login': 'Connexion', 'staff.create': 'Membre ajouté', 'staff.update': 'Membre modifié', 'staff.reset_password': 'Mot de passe réinitialisé', 'staff.password_change': 'Mot de passe changé', 'user.view': 'Fiche consultée', 'user.suspend': 'Compte suspendu', 'user.reactivate': 'Compte réactivé', 'user.unlock_pin': 'PIN débloqué', 'user.revoke_sessions': 'Sessions fermées', 'user.kyc_level': 'Niveau KYC modifié', 'merchant.suspend': 'Marchand suspendu', 'merchant.reactivate': 'Marchand réactivé', 'merchant.revoke_keys': 'Clés révoquées', 'settings.update': 'Paramètres modifiés', 'kyc.view': 'Demande KYC consultée', 'kyc.view_file': 'Pièce consultée', 'kyc.approve': 'KYC validé', 'kyc.reject': 'KYC refusé' };
+const ACTIONS = { 'badge.login': 'Connexion (badge)', 'badge.create': 'Badge créé', 'badge.revoke': 'Badge révoqué', 'staff.login': 'Connexion', 'staff.create': 'Membre ajouté', 'staff.update': 'Membre modifié', 'staff.reset_password': 'Mot de passe réinitialisé', 'staff.password_change': 'Mot de passe changé', 'user.view': 'Fiche consultée', 'user.suspend': 'Compte suspendu', 'user.reactivate': 'Compte réactivé', 'user.unlock_pin': 'PIN débloqué', 'user.revoke_sessions': 'Sessions fermées', 'user.kyc_level': 'Niveau KYC modifié', 'merchant.suspend': 'Marchand suspendu', 'merchant.reactivate': 'Marchand réactivé', 'merchant.revoke_keys': 'Clés révoquées', 'merchant.fees': 'Frais du marchand modifiés', 'settings.update': 'Paramètres modifiés', 'kyc.view': 'Demande KYC consultée', 'kyc.view_file': 'Pièce consultée', 'kyc.approve': 'KYC validé', 'kyc.reject': 'KYC refusé' };
 async function renderAudit() {
   $('#view').innerHTML = `<form class="toolbar" id="f-audit"><input name="actor" placeholder="Auteur (nom ou email)"><select name="action"><option value="">Toutes les actions</option><option value="user.">Utilisateurs</option><option value="merchant.">Marchands</option><option value="kyc.">KYC</option><option value="recon">Rapprochement</option><option value="settings.">Paramètres</option><option value="badge.">Badges</option></select><input name="target" placeholder="Cible (usr_…, mch_…)"><button class="btn">Filtrer</button></form><div class="card tbl" id="audit-list"></div>`;
   const load = async () => {

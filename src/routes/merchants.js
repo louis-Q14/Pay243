@@ -15,6 +15,7 @@ import { listEvents } from '../services/webhooks.js';
 import { accessOf, assertMerchantEnabled, businessProfileOf, createMerchantAccount, issueKey } from '../services/merchants.js';
 import { appUrl, notifyUser } from '../services/notify.js';
 import { archiveUnit, createUnit, listUnits, optionalUnit, payeeWallet, renameUnit, transferBetweenUnits } from '../services/merchantUnits.js';
+import { feesOf } from '../services/merchantFees.js';
 import { HttpError, assertAmount, assertCurrency, now, percentFee } from '../util.js';
 
 // =====================================================================
@@ -69,7 +70,7 @@ async function serializeMerchant(m, { withSecret = false } = {}) {
     balances,
     api_keys: keys.map((k) => ({ id: k.id, mode: k.mode, preview: `${k.prefix}…${k.last4}`, unit: k.unit_id ? { id: k.unit_id, name: k.unit_name } : null, created_at: k.created_at })),
     units, // services (sous-comptes) actifs ; soldes détaillés : GET /v1/merchants/me/units
-    fees: { percent: config.fees.merchantPercent, withdrawal_percent: config.fees.withdrawalPercent },
+    fees: (({ merchant_percent, withdrawal_percent, protection_percent, spread_percent }) => ({ percent: merchant_percent, withdrawal_percent, protection_percent, spread_percent }))(feesOf(m)), // frais appliqués à ce marchand
     created_at: m.created_at,
   };
 }
@@ -344,7 +345,7 @@ merchantApiRouter.get('/balance', async (req, res) => {
 merchantApiRouter.post('/payouts', idem, async (req, res) => {
   const amount = assertAmount(req.body?.amount);
   const currency = assertCurrency(req.body?.currency);
-  const fee = percentFee(amount, config.fees.withdrawalPercent);
+  const fee = percentFee(amount, feesOf(req.merchant).withdrawal_percent);
   // Clé de service : le versement part du solde du service (la répartition vendeurs ne concerne que le compte principal).
   const unit = req.unit;
   const w = await payeeWallet(req.merchant.id, unit?.id, currency);

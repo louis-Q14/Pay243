@@ -2,10 +2,10 @@
 // Les fonds (montant + frais) sont réservés tout de suite ; l'équipe Finance fait le virement,
 // puis le marque payé (référence bancaire) ou le rejette (fonds restitués).
 import { accountWallet } from '../accounts.js';
-import { config } from '../config.js';
 import { q, tx } from '../db.js';
 import { createTxn, getTxn, lockWallet, move, systemWallet, updateTxn } from '../ledger.js';
 import { checkOutgoing, lockUsers } from '../limits.js';
+import { merchantFees } from './merchantFees.js';
 import { HttpError, percentFee } from '../util.js';
 import { assertWithdrawal, purposeOf } from './paymentSplit.js';
 
@@ -14,10 +14,10 @@ export async function startBankWithdrawal(user, { bankAccountId, amount, purpose
   const bank = await q.get('SELECT * FROM bank_accounts WHERE id=? AND user_id=?', String(bankAccountId || ''), user.id);
   if (!bank) throw new HttpError(404, 'bank_account_not_found', 'Compte bancaire introuvable. Enregistrez-le dans Paramètres > Paiements.');
   const currency = bank.currency;
-  const fee = percentFee(amount, config.fees.withdrawalPercent);
   const wallet = await accountWallet(user, currency, unit);
   // Compte d'une entreprise : un versement de son espace marchand (argent des vendeurs réservé, sauf depuis un service).
   const merchantId = unit ? unit.merchant_id : wallet.owner_type === 'merchant' ? wallet.owner_id : undefined;
+  const fee = percentFee(amount, (await merchantFees(merchantId)).withdrawal_percent); // frais propres à l'entreprise, sinon ceux de la plateforme
   const purpose = purposeOf(rawPurpose);
   const pending = await systemWallet('payout_pending', currency);
   const fees = fee ? await systemWallet('fees', currency) : null;

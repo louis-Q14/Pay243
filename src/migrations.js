@@ -714,4 +714,12 @@ SELECT setval('badge_number_seq', (SELECT COUNT(*) FROM admin_badges) + 1, false
 CREATE UNIQUE INDEX uq_admin_badges_badge_no ON admin_badges (badge_no);
 `,
   },
+  {
+    version: 24,
+    name: 'frais propres à chaque marchand (compte entreprise) ; NULL = frais de la plateforme',
+    // JSON { merchant_percent, protection_percent, withdrawal_percent, spread_percent } : seules les clés réglées sont présentes.
+    sql: `
+ALTER TABLE merchants ADD COLUMN fee_overrides TEXT;
+`,
+  },
 ];

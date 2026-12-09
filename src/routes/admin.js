@@ -9,6 +9,7 @@ import { rateLimit } from '../middleware.js';
 import { sendResetLink } from '../services/passwordReset.js';
 import { appUrl, notifyUser } from '../services/notify.js';
 import { listPlatformSettings, updatePlatformSettings } from '../services/platformSettings.js';
+import { applyFeePatch, feeDetailOf, overridesOf } from '../services/merchantFees.js';
 import { ROLES, actorLabel, can, hasPermission, requireStaff } from '../staff.js';
 import * as badges from '../badges.js';
 import { HttpError, formatMoney, newId, normalizeEmail, normalizePhone, now, parseJson } from '../util.js';
@@ -574,7 +575,7 @@ backofficeRouter.get('/admin/merchants', can('merchants.view'), async (req, res)
   }
   if (access) { where.push('m.access_status = ?'); args.push(access); }
   const rows = await q.all(`
-    SELECT m.id, m.account_no, m.name, m.webhook_url, m.created_at, m.suspended_at, m.access_status, m.access_requested_at, m.access_request, m.access_decided_at, m.access_note,
+    SELECT m.id, m.account_no, m.name, m.webhook_url, m.created_at, m.suspended_at, m.fee_overrides, m.access_status, m.access_requested_at, m.access_request, m.access_decided_at, m.access_note,
       u.id AS owner_id, u.full_name AS owner_name, u.email AS owner_email, u.account_type AS owner_account_type, u.activated_at AS owner_activated_at,
       (SELECT COUNT(*)::int FROM api_keys k WHERE k.merchant_id=m.id AND k.revoked_at IS NULL) AS active_keys,
       (SELECT COUNT(*)::int FROM payments p WHERE p.merchant_id=m.id AND p.status='succeeded') AS paid_payments
@@ -584,7 +585,7 @@ backofficeRouter.get('/admin/merchants', can('merchants.view'), async (req, res)
   const balances = await q.all("SELECT owner_id, currency, balance FROM wallets WHERE owner_type='merchant'");
   const { n: requested } = await q.get("SELECT COUNT(*)::int AS n FROM merchants WHERE access_status='requested'");
   res.json({
-    data: rows.map(({ owner_activated_at, ...m }) => ({ ...m, owner_activated: !!owner_activated_at, access_label: ACCESS_LABELS[m.access_status], balances: balances.filter((b) => b.owner_id === m.id).map((b) => ({ currency: b.currency, balance: Number(b.balance) })) })),
+    data: rows.map(({ owner_activated_at, fee_overrides, ...m }) => ({ ...m, fees: feeDetailOf({ fee_overrides }), owner_activated: !!owner_activated_at, access_label: ACCESS_LABELS[m.access_status], balances: balances.filter((b) => b.owner_id === m.id).map((b) => ({ currency: b.currency, balance: Number(b.balance) })) })),
     summary: { requested },
   });
 });
@@ -637,6 +638,34 @@ backofficeRouter.post('/admin/merchants/:id/reactivate', can('merchants.manage')
   if (!r.changes) throw new HttpError(409, 'not_suspended', 'Marchand introuvable ou non suspendu.');
   await logAction(req, 'merchant.reactivate', req.params.id, { reason });
   res.json({ suspended: false });
+});
+
+/**
+ * Frais propres à un marchand (compte entreprise uniquement) : commission, protection des achats, retraits et versements,
+ * marge de change. Un frais vide suit la valeur de la plateforme. Super administrateur, comme les paramètres de la plateforme.
+ */
+backofficeRouter.get('/admin/merchants/:id/fees', can('settings.view'), async (req, res) => {
+  const m = await q.get('SELECT id, fee_overrides FROM merchants WHERE id=?', req.params.id);
+  if (!m) throw new HttpError(404, 'merchant_not_found', 'Marchand introuvable.');
+  res.json({ merchant_id: m.id, data: feeDetailOf(m) });
+});
+
+backofficeRouter.put('/admin/merchants/:id/fees', can('settings.manage'), async (req, res) => {
+  const m = await q.get('SELECT m.id, m.name, m.fee_overrides, u.account_type FROM merchants m JOIN users u ON u.id = m.owner_user_id WHERE m.id=?', req.params.id);
+  if (!m) throw new HttpError(404, 'merchant_not_found', 'Marchand introuvable.');
+  if (m.account_type !== 'business') {
+    throw new HttpError(409, 'not_business', 'Les frais individuels sont réservés aux comptes entreprise : ce titulaire a un compte particulier.');
+  }
+  const { reason, fees } = req.body || {};
+  const why = String(reason || '').trim();
+  if (why.length < 5) throw new HttpError(400, 'reason_required', 'Indiquez le motif (5 caractères au moins) : il est journalisé.', { field: 'reason' });
+  const before = overridesOf(m);
+  const next = applyFeePatch(m, fees);
+  const r = await q.run('UPDATE merchants SET fee_overrides=? WHERE id=? AND fee_overrides IS NOT DISTINCT FROM ?',
+    Object.keys(next).length ? JSON.stringify(next) : null, m.id, m.fee_overrides);
+  if (!r.changes) throw new HttpError(409, 'fees_changed', 'Les frais de ce marchand ont changé entre-temps : rechargez la page.');
+  await logAction(req, 'merchant.fees', m.id, { reason: why.slice(0, 500), from: before, to: next });
+  res.json({ merchant_id: m.id, data: feeDetailOf({ fee_overrides: Object.keys(next).length ? JSON.stringify(next) : null }) });
 });
 
 backofficeRouter.post('/admin/merchants/:id/revoke-keys', can('merchants.manage'), async (req, res) => {

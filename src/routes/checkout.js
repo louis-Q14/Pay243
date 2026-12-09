@@ -7,6 +7,7 @@ import { publicCors, rateLimit } from '../middleware.js';
 import { cardProcessor } from '../providers/cards/index.js';
 import { getProvider } from '../providers/mobileMoney/index.js';
 import { handleProviderResult, refreshPending } from '../services/mobileMoney.js';
+import { feesOf } from '../services/merchantFees.js';
 import { getPayment, payWithCard, payWithMobileMoney, payWithWallet, protectionFor, publicCheckoutView } from '../services/payments.js';
 import { can, requireStaff } from '../staff.js';
 import { HttpError, safeEqual } from '../util.js';
@@ -25,12 +26,13 @@ checkoutRouter.get('/checkout/:id', optionalUser, async (req, res) => {
   }
   const view = await publicCheckoutView(await getPayment(req.params.id));
   if (req.user) {
+    const merchant = await q.get('SELECT fee_overrides FROM merchants WHERE id=?', p.merchant_id);
     view.customer = {
       full_name: req.user.full_name,
       balance: (await accountWallet(req.user, view.currency)).balance,
-      // Protection des achats : 1,2 % en plus du prix pour un acheteur connecté (affiché avant de payer)
-      protection_fee: protectionFor(view.amount, req.user),
-      protection_percent: config.fees.protectionPercent,
+      // Protection des achats en plus du prix pour un acheteur connecté (affichée avant de payer), au taux de ce marchand
+      protection_fee: protectionFor(view.amount, req.user, merchant),
+      protection_percent: feesOf(merchant).protection_percent,
       cards: await q.all('SELECT id, brand, last4 FROM cards WHERE user_id=?', req.user.id),
     };
   }
