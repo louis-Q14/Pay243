@@ -14,6 +14,7 @@ import { assertWithdrawal, purposeOf } from '../services/paymentSplit.js';
 import { startBankWithdrawal } from '../services/bankWithdrawals.js';
 import { appUrl, notifyUser } from '../services/notify.js';
 import { merchantFees } from '../services/merchantFees.js';
+import { withOrderInfo } from '../services/payments.js';
 import { HttpError, assertAmount, assertCurrency, formatMoney, isEmail, newId, normalizeEmail, normalizePhone, now, percentFee } from '../util.js';
 
 import { requireComplete } from '../services/accountSecurity.js';
@@ -75,7 +76,7 @@ walletRouter.get('/transactions', async (req, res) => {
     `SELECT * FROM transactions WHERE from_wallet IN (${marks}) OR to_wallet IN (${marks}) ORDER BY created_at DESC LIMIT ?`,
     ...ids, ...ids, limit,
   );
-  res.json({ data: rows.map((t) => serializeTxn(t, ids)) });
+  res.json({ data: await withOrderInfo(rows.map((t) => serializeTxn(t, ids))) });
 });
 
 walletRouter.get('/transactions/:id', async (req, res) => {
@@ -83,7 +84,7 @@ walletRouter.get('/transactions/:id', async (req, res) => {
   let t = await getTxn(req.params.id);
   if (!t || (!ids.includes(t.from_wallet) && !ids.includes(t.to_wallet))) throw new HttpError(404, 'not_found', 'Transaction introuvable.');
   t = await refreshPending(t);
-  res.json(serializeTxn(t, ids));
+  res.json((await withOrderInfo([serializeTxn(t, ids)]))[0]);
 });
 
 // ---------- Recharge : Mobile Money (M-Pesa / Airtel / Orange) ou carte enregistrée ----------

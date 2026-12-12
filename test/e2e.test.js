@@ -633,6 +633,13 @@ test('place de marché : répartition des paiements, argent des vendeurs réserv
   assert.equal(done.split.fees.commission, 4000);
   assert.equal(done.split.platform_net, 102000 - done.fee - 90000);
 
+  // Historique du marchand : n° de commande et articles de la vente, sans les montants des vendeurs
+  const hist = await api('GET', '/v1/transactions?limit=100', { token: state.alice });
+  const credit = hist.body.data.find((t) => t.payment_id === pay.body.id && t.type === 'payment');
+  assert.deepEqual(credit.order, { order_refs: ['V-1', 'V-2'], items: [{ ref: 'V-1', label: 'Chemise' }, { ref: 'V-2', label: 'Pantalon' }] });
+  const one = await api('GET', `/v1/transactions/${credit.id}`, { token: state.alice });
+  assert.deepEqual(one.body.order, credit.order);
+
   const summary = async () => (await api('GET', '/v1/merchants/me/monitoring/summary', { token: state.alice })).body.currencies.find((c) => c.currency === 'CDF');
   let cdf = await summary();
   assert.equal(cdf.revenue.has_split, true);

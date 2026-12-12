@@ -29,6 +29,31 @@ export async function payeeName(p, merchant) {
   return (merchant || await merchantOf(p))?.name || '';
 }
 
+/**
+ * Commande couverte par chaque paiement, pour l'historique : n° de commande / de vente du marchand (order_refs)
+ * et intitulé des articles (libellés de breakdown). Jamais les montants des vendeurs.
+ */
+export async function orderInfoByPayment(paymentIds) {
+  const ids = [...new Set(paymentIds.filter(Boolean))];
+  const out = new Map();
+  if (!ids.length) return out;
+  const rows = await q.all(`SELECT id, order_refs, breakdown FROM payments WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids);
+  for (const p of rows) {
+    const lines = parseJson(p.breakdown, null) || [];
+    const items = lines.filter((l) => l?.label).map((l) => ({ ref: l.ref || null, label: l.label }));
+    const refs = parseJson(p.order_refs, []) || [];
+    const orderRefs = [...new Set([...refs, ...lines.map((l) => l?.ref).filter(Boolean)])];
+    if (orderRefs.length || items.length) out.set(p.id, { order_refs: orderRefs, items });
+  }
+  return out;
+}
+
+/** Ajoute `order` (voir orderInfoByPayment) aux opérations liées à un paiement. */
+export async function withOrderInfo(txns) {
+  const info = await orderInfoByPayment(txns.map((t) => t.payment_id));
+  return txns.map((t) => (info.has(t.payment_id) ? { ...t, order: info.get(t.payment_id) } : t));
+}
+
 export function serializePayment(p) {
   return {
     id: p.id,

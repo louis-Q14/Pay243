@@ -974,8 +974,17 @@ let PROTECTION = null;
 const paidPrice = (x) => x.amount - (Number(x.metadata?.protection_fee) || 0);
 /** Montant vu par ce compte : un marchand reçoit le net, prix moins sa commission Pay243 (ni la protection, ni la commission ne lui reviennent). */
 const seenAmount = (x) => (x.type === 'payment' && x.direction === 'credit' ? paidPrice(x) - (Number(x.fee) || 0) : x.amount);
+/** Article(s) et n° de commande d'un paiement, en une ligne courte pour l'historique. */
+function orderLine(x) {
+  const o = x.order; if (!o) return '';
+  const items = o.items || [], refs = o.order_refs || [];
+  const art = items.length ? items[0].label + (items.length > 1 ? ` +${items.length - 1}` : '') : '';
+  const ref = refs.length ? `n° ${refs[0]}${refs.length > 1 ? ` +${refs.length - 1}` : ''}` : '';
+  return [art, ref].filter(Boolean).join(' · ');
+}
 function histRow(x) {
   const who = x.type === 'transfer' ? transferPeer(x) : x.counterparty || x.description;
+  const ord = orderLine(x);
   const amount = x.type === 'conversion'
     ? `${fmt(x.amount, x.currency)} → ${fmt(x.metadata.to_amount, x.metadata.to_currency)}`
     : `${signOf(x)}${fmt(seenAmount(x), x.currency)}`;
@@ -983,7 +992,7 @@ function histRow(x) {
   return `<li class="h-item" data-txn="${esc(x.id)}" role="button" tabindex="0" aria-label="${esc(txnTitle(x))}, ${esc(amount)} : voir le détail">
       <span class="h-ic ${x.direction || ''} ${x.status}" aria-hidden="true">${TXN_ICON[x.type] || '•'}</span>
       <div class="h-txt"><div class="h-t"><b>${esc(txnTitle(x))}</b>${x.status !== 'succeeded' ? ` <span class="pill ${x.status}">${STATUS_LABEL[x.status] || x.status}</span>` : ''}</div>
-        <div class="muted h-s">${hour}${who ? ' · ' + esc(who) : ''}</div></div>
+        <div class="muted h-s">${hour}${who ? ' · ' + esc(who) : ''}${ord ? ' · ' + esc(ord) : ''}</div></div>
       <div class="h-amt ${x.status === 'failed' ? 'void' : x.direction}">${amount}</div></li>`;
 }
 $('#history').addEventListener('click', (e) => { const li = e.target.closest('[data-txn]'); if (li) openTxn(li.dataset.txn); });
@@ -1011,6 +1020,9 @@ function openTxn(id) {
   } else {
     if (x.counterparty) row(x.type === 'payment' ? 'Marchand' : 'Contrepartie', esc(x.counterparty));
     if (x.description) row('Description', esc(x.description));
+    const o = x.order;
+    if (o?.order_refs?.length) row(o.order_refs.length > 1 ? 'N° de commandes' : 'N° de commande', o.order_refs.map((r) => `<code>${esc(r)}</code> <button type="button" class="link h-copy" data-copy="${esc(r)}">Copier</button>`).join('<br>'));
+    if (o?.items?.length) row(o.items.length > 1 ? 'Articles' : 'Article', o.items.map((i) => esc(i.label) + (i.ref && o.items.length > 1 ? ` <span class="muted">· ${esc(i.ref)}</span>` : '')).join('<br>'));
   }
   if (x.type === 'conversion') {
     row('Converti', esc(fmt(x.amount, x.currency)));
@@ -1048,9 +1060,9 @@ function openTxn(id) {
     <button class="link full" data-close>Fermer</button>`;
   $('#modal').classList.remove('hidden');
   $('[data-close]').onclick = closeModal;
-  $('.h-copy').onclick = async (e) => {
+  document.querySelectorAll('#modal-body .h-copy').forEach((b) => { b.onclick = async (e) => {
     try { await navigator.clipboard.writeText(e.target.dataset.copy); toast('Référence copiée'); } catch { toast('Copie impossible : sélectionnez la référence.', true); }
-  };
+  }; });
   const r = $('#tx-refresh');
   if (r) r.onclick = () => busy(r, async () => {
     const fresh = await api('GET', '/v1/transactions/' + x.id);
