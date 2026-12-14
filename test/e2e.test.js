@@ -675,6 +675,55 @@ test('place de marché : répartition des paiements, argent des vendeurs réserv
   assert.equal(det.body.split.seller_released, 54000);
 });
 
+test('remboursements depuis l\'app : motif et PIN obligatoires, par article, partiel, puis le reste', async () => {
+  const lines = [
+    { ref: 'R-1', label: 'Casque', amount: 6000, platform_amount: 600, seller_amount: 5400 },
+    { ref: 'R-2', label: 'Chargeur', amount: 4000, platform_amount: 400, seller_amount: 3600 },
+  ];
+  const pay = await api('POST', '/v1/payments', { token: state.sk, body: { amount: 10000, currency: 'USD', order_refs: ['R-1', 'R-2'], breakdown: lines } });
+  assert.equal(pay.status, 201, JSON.stringify(pay.body));
+  await api('POST', `/v1/checkout/${pay.body.id}/pay`, { body: { method: 'mobile_money', phone: '0841234567' } });
+  await waitFor(async () => (await api('GET', `/v1/payments/${pay.body.id}`, { token: state.sk })).body.status === 'succeeded');
+  const refund = (body) => api('POST', `/v1/merchants/me/payments/${pay.body.id}/refunds`, { token: state.alice, body });
+
+  const noReason = await refund({ pin: '2580', reason: 'ok' });
+  assert.equal(noReason.status, 400);
+  assert.equal(noReason.body.error.code, 'reason_required');
+  assert.equal(noReason.body.error.details.field, 'reason');
+  const badPin = await refund({ pin: '0000', reason: 'Article indisponible' });
+  assert.equal(badPin.body.error.code, 'invalid_pin');
+  assert.equal(badPin.body.error.details.field, 'pin');
+  const unknown = await refund({ pin: '2580', reason: 'Article indisponible', ref: 'X-9' });
+  assert.equal(unknown.body.error.details.field, 'ref');
+
+  // Un article : son montant, sa ligne marquée remboursée, motif et n° gardés sur l'opération
+  const one = await refund({ pin: '2580', reason: 'Casque indisponible', ref: 'R-1' });
+  assert.equal(one.status, 201, JSON.stringify(one.body));
+  assert.equal(one.body.refund.amount, 6000);
+  assert.equal(one.body.refund.order_ref, 'R-1');
+  assert.equal(one.body.refund.reason, 'Casque indisponible');
+  assert.equal(one.body.payment.refunded_amount, 6000);
+  assert.equal(one.body.payment.breakdown.find((l) => l.ref === 'R-1').refunded, true);
+  const op = one.body.payment.operations.find((o) => o.type === 'refund');
+  assert.equal(op.order_ref, 'R-1');
+  assert.equal(op.reason, 'Casque indisponible');
+  const again = await refund({ pin: '2580', reason: 'Casque indisponible', ref: 'R-1' });
+  assert.equal(again.body.error.code, 'line_already_refunded');
+
+  // Partiel, puis trop, puis tout le reste
+  const part = await refund({ pin: '2580', reason: 'Geste commercial', amount: 1000 });
+  assert.equal(part.status, 201, JSON.stringify(part.body));
+  const tooMuch = await refund({ pin: '2580', reason: 'Geste commercial', amount: 3001 });
+  assert.equal(tooMuch.body.error.code, 'amount_too_large');
+  assert.equal(tooMuch.body.error.details.field, 'amount');
+  const rest = await refund({ pin: '2580', reason: 'Commande annulée' });
+  assert.equal(rest.status, 201, JSON.stringify(rest.body));
+  assert.equal(rest.body.refund.amount, 3000);
+  assert.equal(rest.body.payment.status, 'refunded');
+  const over = await refund({ pin: '2580', reason: 'Commande annulée' });
+  assert.equal(over.body.error.code, 'not_refundable');
+});
+
 test('place de marché : une conversion ne puise pas dans l\'argent des vendeurs', async () => {
   const c = await api('POST', '/v1/conversions', { token: state.alice, body: { from_currency: 'CDF', to_currency: 'USD', amount: 1000000, pin: '2580' } });
   assert.equal(c.status, 402, JSON.stringify(c.body));

@@ -169,6 +169,14 @@
   .tx-amt { font-size: 28px; font-weight: 800; letter-spacing: -.02em; margin-top: 4px; font-variant-numeric: tabular-nums; }
   .tx-dl { display: grid; grid-template-columns: auto 1fr; gap: 9px 16px; margin: 0 0 16px; font-size: 14px; }
   .tx-dl dt { color: var(--muted); }
+  .rf-modes { border: 0; margin: 0 0 6px; padding: 0; display: grid; gap: 8px; }
+  .rf-modes legend { font-weight: 700; margin-bottom: 8px; }
+  .rf-opt { display: flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; }
+  .rf-opt input { width: auto; margin: 0; }
+  .rf-note { font-size: 13px; margin: 10px 0 14px; }
+  .rf-h { margin: 22px 0 8px; font-size: 15px; }
+  .rf-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 10px; font-size: 14px; }
+  .rf-list li { border-top: 1px solid var(--line, rgba(255,255,255,.08)); padding-top: 10px; }
   .tx-dl dd { margin: 0; text-align: right; font-weight: 600; overflow-wrap: anywhere; }
   .tx-dl code { font-size: 12.5px; background: var(--bg); padding: 2px 6px; border-radius: 6px; }
   .tx-dl .h-copy { padding: 0 2px; font-size: 13px; font-weight: 700; }
@@ -1054,6 +1062,7 @@ function openTxn(id) {
       <h3>${esc(txnTitle(x))}</h3><div class="tx-amt ${x.status === 'failed' ? 'void' : x.direction}">${esc(big)}</div></div>
     <dl class="tx-dl">${rows.join('')}</dl>
     ${x.status === 'pending' ? '<button class="full" id="tx-refresh">Actualiser le statut</button>' : ''}
+    ${refundable(x) ? '<button class="ghost full" id="tx-refund">Rembourser · voir les remboursements</button>' : ''}
     ${x.type === 'payment' && x.direction === 'debit' && x.status === 'succeeded' && x.payment_id && PROTECTION?.enabled !== false
       ? `<a class="link full tx-help" href="/litiges?new=${encodeURIComponent(x.payment_id)}&amp;txn=${encodeURIComponent(x.id)}">Signaler un problème avec cet achat (Protection des achats)</a>`
       : `<a class="link full tx-help" href="/messages?new=1&amp;txn=${encodeURIComponent(x.id)}">Un problème avec cette opération ? Contacter le support</a>`}
@@ -1063,6 +1072,8 @@ function openTxn(id) {
   document.querySelectorAll('#modal-body .h-copy').forEach((b) => { b.onclick = async (e) => {
     try { await navigator.clipboard.writeText(e.target.dataset.copy); toast('Référence copiée'); } catch { toast('Copie impossible : sélectionnez la référence.', true); }
   }; });
+  const rf = $('#tx-refund');
+  if (rf) rf.onclick = () => busy(rf, () => openRefund(x));
   const r = $('#tx-refresh');
   if (r) r.onclick = () => busy(r, async () => {
     const fresh = await api('GET', '/v1/transactions/' + x.id);
@@ -1071,6 +1082,58 @@ function openTxn(id) {
     else toast('Toujours en attente de l’opérateur.');
     openTxn(x.id);
   });
+}
+// ---------------- Remboursements (marchand) : un paiement reçu, remboursé en totalité, en partie ou article par article ----------------
+const refundable = (x) => x.type === 'payment' && x.direction === 'credit' && x.status === 'succeeded' && !!x.payment_id;
+const REFUND_STATUS = { succeeded: 'Remboursé', pending: 'En cours', failed: 'Échoué' };
+async function openRefund(x) {
+  const p = await api('GET', '/v1/merchants/me/payments/' + encodeURIComponent(x.payment_id));
+  const c = p.currency;
+  const left = Number(p.amount) - Number(p.refunded_amount || 0);
+  const lines = (p.breakdown || []).filter((l) => !l.refunded);
+  const done = (p.operations || []).filter((o) => o.type === 'refund');
+  const items = Object.fromEntries((p.breakdown || []).map((l) => [l.ref, l.label]));
+  const history = done.length ? `<h4 class="rf-h">Remboursements de ce paiement</h4><ul class="rf-list">${done.map((o) => `<li>
+      <div><b>${esc(fmt(o.amount, o.currency))}</b> <span class="pill ${o.status}">${REFUND_STATUS[o.status] || o.status}</span>
+        <div class="muted">${esc(when(o.created_at))}${o.order_ref ? ` · ${esc(items[o.order_ref] || '')} n° ${esc(o.order_ref)}` : ''}</div>
+        ${o.reason ? `<div class="muted">Motif : ${esc(o.reason)}</div>` : ''}${o.failure_reason ? `<div style="color:var(--err)">${esc(o.failure_reason)}</div>` : ''}</div></li>`).join('')}</ul>` : '';
+  const head = `<h3>Remboursement</h3>
+    <dl class="tx-dl"><dt>Paiement</dt><dd>${esc(fmt(p.amount, c))}</dd>
+      ${p.refunded_amount ? `<dt>Déjà remboursé</dt><dd>−${esc(fmt(p.refunded_amount, c))}</dd>` : ''}
+      <dt>Reste remboursable</dt><dd><b>${esc(fmt(left, c))}</b></dd>
+      ${(p.order_refs || []).length ? `<dt>N° de commande</dt><dd>${p.order_refs.map(esc).join('<br>')}</dd>` : ''}</dl>`;
+  if (left <= 0 || !['succeeded', 'partially_refunded'].includes(p.status)) {
+    $('#modal-body').innerHTML = head + `<p class="muted">${left <= 0 ? 'Ce paiement est entièrement remboursé.' : 'Ce paiement ne peut plus être remboursé.'}</p>` + history + '<button class="link full" data-close>Fermer</button>';
+    $('#modal').classList.remove('hidden'); $('[data-close]').onclick = closeModal;
+    return;
+  }
+  const opt = (v, label, on) => `<label class="rf-opt"><input type="radio" name="mode" value="${v}"${on ? ' checked' : ''}> ${label}</label>`;
+  openModal(head + `<form id="f-refund">
+      <fieldset class="rf-modes"><legend>Que rembourser ?</legend>
+        ${opt('all', `Tout le reste (${esc(fmt(left, c))})`, true)}
+        ${lines.length ? opt('line', 'Un article', false) : ''}
+        ${opt('part', 'Un montant partiel', false)}</fieldset>
+      ${lines.length ? `<div id="rf-line" class="hidden"><label for="rf-ref">Article</label><select id="rf-ref" name="ref">${lines.map((l) => `<option value="${esc(l.ref)}">${esc(l.label || 'Article')} · n° ${esc(l.ref)} · ${esc(fmt(Math.min(l.amount, left), c))}</option>`).join('')}</select></div>` : ''}
+      <div id="rf-part" class="hidden"><label for="rf-amount">Montant à rembourser (${c === 'USD' ? '$' : 'FC'})</label><input id="rf-amount" name="amount" inputmode="decimal" autocomplete="off" placeholder="ex. 25,00"></div>
+      <label for="rf-reason">Motif du remboursement</label><input id="rf-reason" name="reason" maxlength="140" required placeholder="ex. article indisponible, retour client">
+      <label for="rf-pin">Code PIN</label><input id="rf-pin" name="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="6" required>
+      <p class="muted rf-note">L'argent sort de ce wallet et revient à l'acheteur par le moyen qu'il a utilisé (${esc(p.method === 'wallet' ? 'wallet Pay243' : p.method === 'card' ? 'carte bancaire' : 'Mobile Money')}). Irréversible.</p>
+      <button class="full">Rembourser</button></form>` + history, async (d, f) => {
+    const body = { reason: d.reason, pin: d.pin };
+    if (d.mode === 'line') body.ref = d.ref;
+    if (d.mode === 'part') {
+      const amount = toMinor(d.amount || '');
+      if (!(amount > 0)) { const e = new Error('Indiquez un montant valide.'); e.code = 'invalid_amount'; e.details = { field: 'amount' }; throw e; }
+      body.amount = amount;
+    }
+    const r = await api('POST', '/v1/merchants/me/payments/' + encodeURIComponent(p.id) + '/refunds', body);
+    toast(r.refund.status === 'succeeded' ? 'Remboursement effectué.' : 'Remboursement envoyé à l’opérateur : il sera confirmé sous peu.');
+    loadWallets(); loadHistory();
+    openRefund(x);
+  });
+  const f = $('#f-refund');
+  const sync = () => { const m = f.mode.value; $('#rf-line')?.classList.toggle('hidden', m !== 'line'); $('#rf-part').classList.toggle('hidden', m !== 'part'); };
+  f.querySelectorAll('[name=mode]').forEach((r) => { r.onchange = sync; });
 }
 const when = (iso) => { try { return new Date(iso).toLocaleString('fr-FR', { timeZone: ME?.timezone }); } catch { return new Date(iso).toLocaleString('fr-FR'); } };
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

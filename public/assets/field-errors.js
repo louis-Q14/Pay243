@@ -69,7 +69,8 @@ export function clearMarks(root) {
 export function markError(form, err) {
   if (!form || !err?.code) return null;
   const els = [];
-  for (const n of fieldsForError(err.code)) {
+  // Le serveur peut nommer lui-même le champ fautif (details.field) : il passe en premier.
+  for (const n of [...(err.details?.field ? [err.details.field] : []), ...fieldsForError(err.code)]) {
     const el = form.querySelector(`[name="${n}"]`) || form.querySelector(`#${String(n).replace(/[^\w-]/g, '')}`);
     if (el && el.offsetParent !== null && !els.includes(el)) els.push(el);
   }

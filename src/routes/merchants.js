@@ -227,6 +227,27 @@ merchantAdminRouter.patch('/merchants/me/payments/:id', async (req, res) => {
   res.json(await paymentDetail(m.id, p.id));
 });
 
+/**
+ * Remboursement d'un paiement reçu, depuis l'app ou l'Espace marchand : total, partiel ou par article (ref d'une ligne
+ * de la répartition). Motif obligatoire et code PIN du titulaire. Erreur sur un champ : details.field.
+ */
+merchantAdminRouter.post('/merchants/me/payments/:id/refunds', requireActivated, async (req, res) => {
+  const m = await enabledMerchantOf(req.user);
+  if (m.suspended_at) throw new HttpError(403, 'merchant_suspended', 'Votre espace marchand est suspendu : contactez le support.');
+  const p = await getPayment(req.params.id);
+  if (!p || p.merchant_id !== m.id) throw new HttpError(404, 'payment_not_found', 'Paiement introuvable.');
+  const reason = String(req.body?.reason || '').trim();
+  if (reason.length < 5) throw new HttpError(400, 'reason_required', 'Indiquez le motif du remboursement (5 caractères au moins).', { field: 'reason' });
+  try {
+    await verifyPin(req.user, req.body?.pin);
+  } catch (e) {
+    if (e instanceof HttpError && !e.details) e.details = { field: 'pin' };
+    throw e;
+  }
+  const refund = await refundPayment(p.id, m, req.body?.amount, reason, { ref: req.body?.ref, by: req.user.id });
+  res.status(201).json({ refund, payment: await paymentDetail(m.id, p.id) });
+});
+
 merchantAdminRouter.get('/merchants/me/outflows', async (req, res) => {
   const m = await enabledMerchantOf(req.user);
   const query = withDefaultPeriod(req.query);
@@ -326,7 +347,7 @@ merchantApiRouter.patch('/payments/:id', updateRoute);
 
 merchantApiRouter.post('/payments/:id/refunds', idem, async (req, res) => {
   const p = await ownPayment(req);
-  const refund = await refundPayment(p.id, req.merchant, req.body?.amount, req.body?.reason);
+  const refund = await refundPayment(p.id, req.merchant, req.body?.amount, req.body?.reason, { ref: req.body?.ref });
   res.status(201).json(refund);
 });
 

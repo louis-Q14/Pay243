@@ -353,7 +353,21 @@ export async function payWithCard(paymentId, { user, cardId, token, pin }) {
 // ---------------- Remboursements & annulation ----------------
 
 function refundObject(txn, p) {
-  return { id: txn.id, object: 'refund', payment_id: p.id, amount: txn.amount, currency: txn.currency, status: txn.status, method: p.method, created_at: txn.created_at };
+  const m = parseJson(txn.metadata, {});
+  return {
+    id: txn.id, object: 'refund', payment_id: p.id, amount: txn.amount, currency: txn.currency, status: txn.status, method: p.method,
+    reason: m.reason || null, order_ref: m.order_ref || null, created_at: txn.created_at,
+  };
+}
+
+/** Marque (ou démarque) comme remboursée la ligne `ref` de la répartition du paiement (remboursement par article). */
+async function markLineRefunded(paymentId, ref, refunded) {
+  if (!ref) return;
+  const p = await getPayment(paymentId);
+  const lines = parseJson(p?.breakdown, null);
+  if (!Array.isArray(lines)) return;
+  const next = lines.map((l) => (l.ref === ref ? { ...l, refunded } : l));
+  await q.run('UPDATE payments SET breakdown=?, updated_at=? WHERE id=?', JSON.stringify(next), now(), paymentId);
 }
 
 /**
@@ -384,26 +398,41 @@ async function releaseRefund(paymentId, amount) {
   );
 }
 
-export async function refundPayment(paymentId, merchant, rawAmount, reason) {
+/**
+ * Remboursement d'un paiement, total ou partiel. opts.ref : rembourse un article de la répartition (ligne de breakdown) ;
+ * le montant vaut alors par défaut celui de l'article et la ligne est marquée remboursée. opts.by : utilisateur à l'origine
+ * (remboursement depuis l'app), gardé dans la trace de l'opération.
+ */
+export async function refundPayment(paymentId, merchant, rawAmount, reason, opts = {}) {
   const p = await getPayment(paymentId);
   if (!p || p.merchant_id !== merchant.id) throw new HttpError(404, 'payment_not_found', 'Paiement introuvable.');
   if (!['succeeded', 'partially_refunded'].includes(p.status)) {
     throw new HttpError(409, 'not_refundable', `Seul un paiement réussi peut être remboursé (statut : ${p.status}).`);
   }
   const remaining = p.amount - p.refunded_amount;
-  const amount = rawAmount == null ? remaining : assertAmount(rawAmount);
-  if (amount > remaining) throw new HttpError(400, 'amount_too_large', `Montant remboursable restant : ${remaining}.`);
+  let line = null;
+  if (opts.ref != null && opts.ref !== '') {
+    line = (parseJson(p.breakdown, null) || []).find((l) => l.ref === String(opts.ref));
+    if (!line) throw new HttpError(404, 'line_not_found', 'Article introuvable dans ce paiement.', { field: 'ref' });
+    if (line.refunded) throw new HttpError(409, 'line_already_refunded', 'Cet article est déjà remboursé.', { field: 'ref' });
+  }
+  const amount = rawAmount == null || rawAmount === '' ? (line ? Math.min(Number(line.amount), remaining) : remaining) : assertAmount(rawAmount);
+  if (amount > remaining) throw new HttpError(400, 'amount_too_large', `Montant remboursable restant : ${remaining}.`, { field: 'amount' });
+  if (line && amount > Number(line.amount)) throw new HttpError(400, 'amount_too_large', `Montant de l'article : ${line.amount}.`, { field: 'amount' });
   const mWallet = await paymentWallet(p);
-  if (mWallet.balance < amount) throw new HttpError(402, 'insufficient_funds', 'Solde marchand insuffisant pour ce remboursement.');
+  if (mWallet.balance < amount) throw new HttpError(402, 'insufficient_funds', 'Solde marchand insuffisant pour ce remboursement.', { field: 'amount' });
   const payee = await payeeName(p, merchant); // l'acheteur voit le service qui l'a remboursé, jamais l'entreprise mère
-  const description = `Remboursement ${payee}${reason ? ` — ${String(reason).slice(0, 80)}` : ''}`;
+  const why = reason ? String(reason).trim().slice(0, 140) : '';
+  const description = `Remboursement ${payee}${why ? ` — ${why.slice(0, 80)}` : ''}`;
+  const meta = { counterparty: payee, ...(why ? { reason: why } : {}), ...(line ? { order_ref: line.ref } : {}), ...(opts.by ? { initiated_by: opts.by } : {}) };
 
   if (p.method === 'wallet') {
     return tx(async () => {
       await reserveRefund(p, amount);
+      await markLineRefunded(p.id, line?.ref, true);
       const customer = await q.get('SELECT id, account_type FROM users WHERE id=?', p.customer_user_id);
       const to = await accountWallet(customer, p.currency);
-      const t = await createTxn({ type: 'refund', status: 'succeeded', amount, currency: p.currency, method: 'wallet', from_wallet: mWallet.id, to_wallet: to.id, merchant_id: merchant.id, payment_id: p.id, description, metadata: { counterparty: payee } });
+      const t = await createTxn({ type: 'refund', status: 'succeeded', amount, currency: p.currency, method: 'wallet', from_wallet: mWallet.id, to_wallet: to.id, merchant_id: merchant.id, payment_id: p.id, description, metadata: meta });
       await move(t.id, mWallet.id, to.id, amount); // solde insuffisant -> tout est annulé, réservation comprise
       await enqueueEvent(merchant.id, 'payment.refunded', { ...serializePayment(await getPayment(p.id)), refund: refundObject(t, p) });
       return refundObject(t, p);
@@ -414,7 +443,8 @@ export async function refundPayment(paymentId, merchant, rawAmount, reason) {
     const floatCard = await systemWallet('float_card', p.currency);
     const t = await tx(async () => {
       await reserveRefund(p, amount);
-      const created = await createTxn({ type: 'refund', status: 'pending', amount, currency: p.currency, method: 'card', from_wallet: mWallet.id, to_wallet: floatCard.id, merchant_id: merchant.id, payment_id: p.id, description, metadata: { counterparty: payee } });
+      await markLineRefunded(p.id, line?.ref, true);
+      const created = await createTxn({ type: 'refund', status: 'pending', amount, currency: p.currency, method: 'card', from_wallet: mWallet.id, to_wallet: floatCard.id, merchant_id: merchant.id, payment_id: p.id, description, metadata: meta });
       await move(created.id, mWallet.id, floatCard.id, amount);
       return created;
     });
@@ -429,6 +459,7 @@ export async function refundPayment(paymentId, merchant, rawAmount, reason) {
       await tx(async () => {
         await move(t.id, floatCard.id, mWallet.id, amount);
         await releaseRefund(p.id, amount);
+        await markLineRefunded(p.id, line?.ref, false);
         await updateTxn(t.id, { status: 'failed', failure_reason: res.reason || 'Refus du processeur' });
       });
       throw new HttpError(502, 'refund_failed', res.reason || 'Le processeur a refusé le remboursement.');
@@ -443,15 +474,16 @@ export async function refundPayment(paymentId, merchant, rawAmount, reason) {
 
   // Mobile Money : décaissement vers le numéro payeur ; le montant est réservé dès maintenant.
   await reserveRefund(p, amount);
+  await markLineRefunded(p.id, line?.ref, true);
   let t;
   try {
     t = await startPayout({
       type: 'refund', fromWalletId: mWallet.id, phone: p.payer_phone, operator: p.payer_operator,
-      amount, currency: p.currency, merchantId: merchant.id, paymentId: p.id, description,
+      amount, currency: p.currency, merchantId: merchant.id, paymentId: p.id, description, metadata: meta,
     });
   } catch (e) {
     // provider_error : l'échec a déjà été dénoué (réservation libérée par onRefundPayoutResult).
-    if (e.code !== 'provider_error') await releaseRefund(p.id, amount);
+    if (e.code !== 'provider_error') { await releaseRefund(p.id, amount); await markLineRefunded(p.id, line?.ref, false); }
     throw e;
   }
   return refundObject(t, p);
@@ -466,6 +498,7 @@ export async function onRefundPayoutResult(txn, status, reason) {
     await enqueueEvent(p.merchant_id, 'payment.refunded', { ...serializePayment(p), refund });
   } else {
     await releaseRefund(p.id, txn.amount);
+    await markLineRefunded(p.id, refund.order_ref, false);
     await enqueueEvent(p.merchant_id, 'refund.failed', { ...refund, failure_reason: reason });
   }
 }

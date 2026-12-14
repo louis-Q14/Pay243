@@ -101,6 +101,10 @@
   .timeline li { display: flex; justify-content: space-between; gap: 10px; padding: 8px 0; border-bottom: 1px dashed var(--line); font-size: 13.5px; }
   .timeline li:last-child { border-bottom: 0; }
   #refs-form { display: flex; gap: 8px; margin-top: 8px; }
+  .rf-modes { border: 0; margin: 0 0 4px; padding: 0; display: grid; gap: 8px; }
+  .rf-opt { display: flex; align-items: center; gap: 10px; font-weight: 600; cursor: pointer; }
+  .rf-opt input { width: auto; margin: 0; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   #refs-form input { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 
   /* Revenus de la plateforme (place de marché) */
@@ -245,7 +249,7 @@ async function api(method, path, body, { raw = false } = {}) {
   const j = await r.json().catch(() => ({}));
   if (!r.ok) {
     if (r.status === 401 && j.error?.code === 'unauthorized') logout();
-    throw Object.assign(new Error(j.error?.message || 'Erreur réseau'), { code: j.error?.code });
+    throw Object.assign(new Error(j.error?.message || 'Erreur réseau'), { code: j.error?.code, details: j.error?.details });
   }
   return j;
 }
@@ -576,6 +580,7 @@ async function openPayment(id) {
       ['Remboursé', x.refunded_amount ? `<span class="neg">−${fmt(x.refunded_amount, c)}</span>` : null],
       ['Net après remb.', x.refunded_amount ? `<b>${fmt(x.net_after_refunds, c)}</b>` : null],
     ])}</section>
+    ${refundHtml(x)}
     ${splitHtml(x)}
     <section><h4>Payeur</h4>${kv([
       ['Moyen', esc(methodOf(x.method, x.payer?.operator))],
@@ -588,10 +593,11 @@ async function openPayment(id) {
       ['Expire le', x.status === 'requires_payment' ? when(x.expires_at) : null],
       ['Dernière erreur', x.last_error ? `<span class="neg">${esc(x.last_error)}</span>` : null],
     ])}</section>
-    <section><h4>Opérations</h4>${x.operations.length ? `<ul class="timeline">${x.operations.map((o) => `<li><div><b>${esc(TXN_TYPE[o.type] || o.type)}</b> ${pill(o.status)}<div class="sub muted">${when(o.created_at)} · ${esc(methodOf(o.method, o.operator))}${o.reason ? ' · ' + esc(o.reason) : ''}${o.failure_reason ? ` · <span class="neg">${esc(o.failure_reason)}</span>` : ''}</div><div class="pid">${esc(o.id)}</div></div><div class="num"><b class="${o.type === 'payment' ? 'credit' : 'neg'}">${o.type === 'payment' ? '+' : '−'}${fmt(o.amount, o.currency)}</b></div></li>`).join('')}</ul>` : '<p class="muted">Aucune tentative de paiement pour l\'instant.</p>'}</section>
+    <section><h4>Opérations</h4>${x.operations.length ? `<ul class="timeline">${x.operations.map((o) => `<li><div><b>${esc(TXN_TYPE[o.type] || o.type)}</b> ${pill(o.status)}<div class="sub muted">${when(o.created_at)} · ${esc(methodOf(o.method, o.operator))}${o.order_ref ? ' · n° ' + esc(o.order_ref) : ''}${o.reason ? ' · ' + esc(o.reason) : ''}${o.failure_reason ? ` · <span class="neg">${esc(o.failure_reason)}</span>` : ''}</div><div class="pid">${esc(o.id)}</div></div><div class="num"><b class="${o.type === 'payment' ? 'credit' : 'neg'}">${o.type === 'payment' ? '+' : '−'}${fmt(o.amount, o.currency)}</b></div></li>`).join('')}</ul>` : '<p class="muted">Aucune tentative de paiement pour l\'instant.</p>'}</section>
     ${x.webhooks.length ? `<section><h4>Notifications envoyées à votre site</h4><ul class="timeline">${x.webhooks.map((w) => `<li><div><code>${esc(w.type)}</code><div class="sub muted">${when(w.created_at)}${w.attempts > 1 ? ` · ${w.attempts} tentatives` : ''}</div></div><div>${w.delivered_at ? '<span class="pill succeeded">Reçue</span>' : `<span class="pill ${w.last_error ? 'failed' : 'pending'}" title="${esc(w.last_error || '')}">${w.last_error ? 'Échec' : 'En attente'}</span>`}</div></li>`).join('')}</ul></section>` : ''}
     ${meta.length ? `<section><h4>Métadonnées</h4>${kv(meta.map(([k, v]) => [esc(k), `<code>${esc(typeof v === 'object' ? JSON.stringify(v) : v)}</code>`]))}</section>` : ''}
   `);
+  bindRefund(x);
   const f = $('#refs-form');
   if (f) f.onsubmit = async (e) => {
     e.preventDefault(); const b = e.submitter; b.disabled = true;
@@ -600,6 +606,47 @@ async function openPayment(id) {
       await api('PATCH', '/v1/merchants/me/payments/' + encodeURIComponent(x.id), { order_refs: refs });
       toast('N° de vente enregistrés'); loadList(); openPayment(x.id);
     } catch (err) { toast(err.message, true); } finally { b.disabled = false; }
+  };
+}
+
+/** Remboursement d'un paiement : tout le reste, un article (ligne de la répartition) ou un montant partiel. */
+function refundHtml(x) {
+  if (!S.merchant?.access?.enabled || !['succeeded', 'partially_refunded'].includes(x.status)) return '';
+  const c = x.currency;
+  const left = Number(x.amount) - Number(x.refunded_amount || 0);
+  if (left <= 0) return '';
+  const lines = (x.breakdown || []).filter((l) => !l.refunded);
+  const opt = (v, label, on) => `<label class="rf-opt"><input type="radio" name="mode" value="${v}"${on ? ' checked' : ''}> ${label}</label>`;
+  return `<section><h4>Rembourser</h4>
+    <p class="muted" style="margin:0 0 10px">Reste remboursable : <b>${fmt(left, c)}</b>. L'argent revient à l'acheteur par le moyen qu'il a utilisé. Irréversible.</p>
+    <form id="rf-form">
+      <fieldset class="rf-modes"><legend class="sr">Que rembourser ?</legend>
+        ${opt('all', `Tout le reste (${fmt(left, c)})`, true)}${lines.length ? opt('line', 'Un article', false) : ''}${opt('part', 'Un montant partiel', false)}</fieldset>
+      ${lines.length ? `<div id="rf-line" class="hidden"><label for="rf-ref">Article</label><select id="rf-ref" name="ref">${lines.map((l) => `<option value="${esc(l.ref)}">${esc(l.label || 'Article')} · n° ${esc(l.ref)} · ${fmt(Math.min(l.amount, left), c)}</option>`).join('')}</select></div>` : ''}
+      <div id="rf-part" class="hidden"><label for="rf-amount">Montant (${c === 'USD' ? '$' : 'FC'})</label><input id="rf-amount" name="amount" inputmode="decimal" autocomplete="off" placeholder="ex. 25,00"></div>
+      <label for="rf-reason">Motif</label><input id="rf-reason" name="reason" maxlength="140" required placeholder="ex. article indisponible, retour client">
+      <label for="rf-pin">Code PIN</label><input id="rf-pin" name="pin" type="password" inputmode="numeric" autocomplete="off" maxlength="6" required>
+      <button class="full" type="submit" style="margin-top:14px">Rembourser</button>
+    </form></section>`;
+}
+function bindRefund(x) {
+  const f = $('#rf-form'); if (!f) return;
+  const sync = () => { const m = f.mode.value; $('#rf-line')?.classList.toggle('hidden', m !== 'line'); $('#rf-part').classList.toggle('hidden', m !== 'part'); };
+  f.querySelectorAll('[name=mode]').forEach((r) => { r.onchange = sync; });
+  f.onsubmit = async (e) => {
+    e.preventDefault(); const b = e.submitter; b.disabled = true; window.clearMarks?.(f);
+    try {
+      const body = { reason: f.reason.value, pin: f.pin.value };
+      if (f.mode.value === 'line') body.ref = f.ref.value;
+      if (f.mode.value === 'part') {
+        const amount = toMinor(f.amount.value || '');
+        if (!(amount > 0)) throw Object.assign(new Error('Indiquez un montant valide.'), { code: 'invalid_amount', details: { field: 'amount' } });
+        body.amount = amount;
+      }
+      const r = await api('POST', '/v1/merchants/me/payments/' + encodeURIComponent(x.id) + '/refunds', body);
+      toast(r.refund.status === 'succeeded' ? 'Remboursement effectué' : 'Remboursement envoyé à l’opérateur : confirmation sous peu');
+      loadList(); openPayment(x.id);
+    } catch (err) { window.markError?.(f, err); toast(err.message, true); } finally { b.disabled = false; }
   };
 }
 
@@ -730,5 +777,6 @@ async function boot() {
 if (TOKEN) boot();
 </script>
 <script type="module" src="/assets/pull-refresh.js"></script>
+<script type="module" src="/assets/field-errors.js"></script>
 </body>
 </html>

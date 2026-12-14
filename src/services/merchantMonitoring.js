@@ -135,7 +135,7 @@ export async function paymentDetail(merchantId, id) {
       id: t.id, type: t.type, status: t.status, amount: Number(t.amount) - (t.type === 'payment' ? Number(parseJson(t.metadata, {}).protection_fee || 0) : 0), fee: Number(t.fee), currency: t.currency,
       method: t.method, operator: t.operator, phone: t.phone,
       provider_ref: t.provider_ref && !/^mock_/.test(t.provider_ref) ? t.provider_ref : null,
-      failure_reason: t.failure_reason, reason: parseJson(t.metadata, {}).reason || null, created_at: t.created_at, updated_at: t.updated_at,
+      failure_reason: t.failure_reason, reason: parseJson(t.metadata, {}).reason || null, order_ref: parseJson(t.metadata, {}).order_ref || null, created_at: t.created_at, updated_at: t.updated_at,
     })),
     webhooks: events.map((e) => ({ id: e.id, type: e.type, attempts: e.attempts, delivered_at: e.delivered_at, last_error: e.last_error, created_at: e.created_at })),
   };
