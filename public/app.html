@@ -70,7 +70,7 @@
      Styles limités à #auth : le reste du wallet garde son propre système (style.css). */
   body:has(#auth:not(.hidden)) { min-height: 100vh; background: #0d0c0a; }
   body:has(#auth:not(.hidden)) header.top { display: none; }
-  #auth.login-stage { --sl: min(380px, 26vw); max-width: none; margin: 0; min-height: 100vh; display: flex; flex-direction: column; padding: 0; box-sizing: border-box; color: #f2ead8; }
+  #auth.login-stage { --sl: min(460px, max(26vw, calc((100vw - 680px) / 1.5))); /* pochette agrandie, sans déborder de la colonne */ max-width: none; margin: 0; min-height: 100vh; display: flex; flex-direction: column; padding: 0; box-sizing: border-box; color: #f2ead8; }
   #auth .login-bar { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 68px; padding: 12px clamp(16px, 4vw, 56px); border-bottom: 1px solid #2a2620; font-size: 15px; color: #a79c86; }
   #auth .login-bar img { height: 30px; width: auto; display: block; }
   #auth .login-bar a.to-signup { color: #ebcb84; font-weight: 700; text-decoration: none; }

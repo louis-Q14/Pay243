@@ -25,7 +25,7 @@
   .signup { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 560px); }
   .rec-side {
     position: relative; overflow: hidden; background: var(--deep); border-right: 1px solid var(--hair);
-    --sl: min(380px, 26vw);
+    --sl: min(460px, max(26vw, calc((100vw - 680px) / 1.5))); /* pochette agrandie, sans déborder de la colonne */
     display: grid; align-content: center; justify-content: center; padding: 48px var(--gutter);
   }
   .rec-wrap { width: calc(var(--sl) * 1.5); display: grid; gap: 28px; } /* la pochette et le disque qui en sort, centrés ensemble */

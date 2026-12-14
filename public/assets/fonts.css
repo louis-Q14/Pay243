@@ -41,9 +41,10 @@
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
   --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
 }
-/* Exception : la zone d'accueil de la page d'accueil (pochette, Face A / Face B, titre, tarifs, inscription)
-   garde ses polices d'origine, Plus Jakarta Sans et Bricolage Grotesque. */
-#hero {
+/* Exceptions : la zone d'accueil de la page d'accueil (pochette, Face A / Face B, titre, tarifs, inscription) et
+   la pochette du disque partout où elle paraît (connexion, création de compte : .rec) gardent leurs polices d'origine,
+   Plus Jakarta Sans et Bricolage Grotesque. */
+#hero, .rec, .record {
   --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   /* l'espace de Plus Jakarta est étroite, et les titres resserrés (letter-spacing négatif) la réduisent encore */
