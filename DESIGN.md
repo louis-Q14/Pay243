@@ -27,35 +27,35 @@ colors:
   rdc-red: "#ce1021"
 typography:
   display:
-    fontFamily: "Bricolage Grotesque, Plus Jakarta Sans, system-ui, sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Display, SF Pro Text, Helvetica Neue, Helvetica, Arial, sans-serif"
     fontSize: "50px"
     fontWeight: 700
     lineHeight: 1.02
     letterSpacing: "-0.035em"
     fontFeature: "tnum"
   headline:
-    fontFamily: "Bricolage Grotesque, Plus Jakarta Sans, system-ui, sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Display, SF Pro Text, Helvetica Neue, Helvetica, Arial, sans-serif"
     fontSize: "28px"
     fontWeight: 700
     letterSpacing: "-0.02em"
     fontFeature: "tnum"
   title:
-    fontFamily: "Plus Jakarta Sans, system-ui, sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, SF Pro Display, Helvetica Neue, Helvetica, Arial, sans-serif"
     fontSize: "16px"
     fontWeight: 700
     letterSpacing: "-0.01em"
   body:
-    fontFamily: "Plus Jakarta Sans, system-ui, sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, SF Pro Display, Helvetica Neue, Helvetica, Arial, sans-serif"
     fontSize: "15px"
     fontWeight: 400
     lineHeight: 1.5
   label:
-    fontFamily: "Plus Jakarta Sans, system-ui, sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, SF Pro Display, Helvetica Neue, Helvetica, Arial, sans-serif"
     fontSize: "13px"
     fontWeight: 600
     letterSpacing: "0em"
   status:
-    fontFamily: "Plus Jakarta Sans, system-ui, sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, SF Pro Display, Helvetica Neue, Helvetica, Arial, sans-serif"
     fontSize: "12px"
     fontWeight: 700
   sleeve-title:
@@ -72,19 +72,19 @@ typography:
     lineHeight: 0.98
     letterSpacing: "-0.035em"
   home-headline:
-    fontFamily: "Bricolage Grotesque, Plus Jakarta Sans, system-ui, sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Display, SF Pro Text, Helvetica Neue, Helvetica, Arial, sans-serif"
     fontSize: "clamp(32px, 3.6vw, 54px)"
     fontWeight: 700
     lineHeight: 1.02
     letterSpacing: "-0.03em"
   home-title:
-    fontFamily: "Bricolage Grotesque, Plus Jakarta Sans, system-ui, sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Display, SF Pro Text, Helvetica Neue, Helvetica, Arial, sans-serif"
     fontSize: "clamp(22px, 2.2vw, 30px)"
     fontWeight: 700
     lineHeight: 1.1
     letterSpacing: "-0.02em"
   home-body:
-    fontFamily: "Plus Jakarta Sans, system-ui, sans-serif"
+    fontFamily: "-apple-system, BlinkMacSystemFont, SF Pro Text, SF Pro Display, Helvetica Neue, Helvetica, Arial, sans-serif"
     fontSize: "16px"
     fontWeight: 400
     lineHeight: 1.55
@@ -311,7 +311,7 @@ Both worlds reject the category default of a black screen with a lone gold accen
 
 **Key Characteristics:**
 - Warm near-black ground, ivory ink, brushed gold as a working material; dark only (`color-scheme: dark`). Shared by both worlds.
-- Bricolage Grotesque for money and titles, Plus Jakarta Sans for the interface; every figure tabular.
+- The apple.com face (SF Pro, Helvetica/Arial fallback) everywhere; Bricolage Grotesque and Plus Jakarta Sans only in the home hero; every figure tabular.
 - Raphia Kuba: woven panels with 14-16px corners, stepped orthogonal Kuba motifs, the balance band.
 - Pochette de rumba: 2px corners, hairline rules, circles (disc, label, side marks), tracklists with dotted leaders.
 - Vivid colour confined to operator logos, statuses and the DRC tricolour thread.
@@ -353,13 +353,13 @@ A warm, low-chroma black-and-ivory scale carried by one brushed gold, with vivid
 
 ## Typography
 
-**Display Font:** Bricolage Grotesque (variable 400-800, self-hosted in `public/assets/fonts`, SIL OFL; token `--font-display`), for money and headings
-**Body Font:** Plus Jakarta Sans (variable 200-800, self-hosted; token `--font-sans`), for everything you read or tap. Kept on purpose as the brand's interface face (owner's decision, 2026-12-08), even though detectors flag it as widely used: the personality comes from Bricolage Grotesque on money and titles.
-**Label/Mono Font:** *Raphia Kuba:* ui-monospace, SFMono-Regular, Menlo for codes, keys and references (13px, gold light). *Home page:* ui-monospace, Cascadia Mono, Consolas, used only inside the API example.
+**Interface Font (everywhere):** the apple.com face, San Francisco: `-apple-system, BlinkMacSystemFont, "SF Pro Text"` for text (token `--font-sans`) and `"SF Pro Display"` first for money and headings (token `--font-display`), then Helvetica Neue, Helvetica, Arial, the same fallbacks as apple.com. Owner's decision (2026-12-14). SF Pro is not self-hosted (its licence limits it to Apple platforms): Apple devices render it from the system, Windows and Android fall back to Helvetica/Arial.
+**Hero exception:** the home hero (`#hero`: sleeve, Face A / Face B switch, H1, lead, tracklist, email sign-up) keeps the original pair, Bricolage Grotesque (variable 400-800) for money and titles and Plus Jakarta Sans (variable 200-800) for the interface, both self-hosted in `public/assets/fonts` (SIL OFL). `fonts.css` redefines both tokens on `#hero`, with `word-spacing: .08em` (`.14em` on its h1/h2) because Plus Jakarta's space is narrow.
 
-**Character:** Two clearly distinct voices. Bricolage Grotesque carries amounts and titles: compact, slightly irregular, set tight (-0.02 to -0.04em) and always with tabular figures for money. Plus Jakarta Sans stays the quiet interface voice, opened slightly between words (`word-spacing: .08em`, `.14em` on h1 and h2) because its native space is narrow. `fonts.css` is shared by every page.
+**Character:** One quiet, neutral voice across the product, in the apple.com manner: titles and amounts set tight (-0.02 to -0.04em), money always with tabular figures. The hero alone keeps the record-sleeve voice of Bricolage over Plus Jakarta. `fonts.css` is shared by every page.
 
 ### Hierarchy (Raphia Kuba)
+_Outside the hero, read "Bricolage" below as the display token (SF Pro Display) and "Plus Jakarta" as the text token (SF Pro Text); sizes, weights and tracking are unchanged._
 - **Display** (Bricolage 700, 50px; 40px on phones; line-height 1.02, -0.035em, tabular): the CDF figure on the plaque. USD below it at 30px (26px on phones). The currency unit follows at .4em in Plus Jakarta 700, gold, raised.
 - **Headline** (Bricolage 700, 22-32px, -0.02em): page titles, card titles, modal titles, transaction-detail amount, converter figures (38px, 32px on phones).
 - **Title** (Bricolage 700, 16-24px, -0.02em): section and panel headings.

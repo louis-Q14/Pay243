@@ -1,4 +1,4 @@
-/* Police de l'interface Pay243 : Plus Jakarta Sans (variable, graisses 200 à 800), hébergée sur le site
+/* Plus Jakarta Sans, réservée à la zone d'accueil (#hero, voir plus bas) : Plus Jakarta Sans (variable, graisses 200 à 800), hébergée sur le site
    (la politique de sécurité n'autorise pas les polices externes). Licence SIL OFL 1.1 : voir fonts/OFL.txt. */
 @font-face {
   font-family: "Plus Jakarta Sans";
@@ -35,13 +35,23 @@
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 :root {
-  --font-display: "Bricolage Grotesque", var(--font-sans);
+  /* Police de toute l'app : celle d'apple.com (San Francisco). Elle est livrée avec les appareils Apple et n'est pas
+     hébergée ici (licence réservée aux plateformes Apple) ; ailleurs, la même suite qu'apple.com : Helvetica Neue,
+     Helvetica, Arial. */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+/* Exception : la zone d'accueil de la page d'accueil (pochette, Face A / Face B, titre, tarifs, inscription)
+   garde ses polices d'origine, Plus Jakarta Sans et Bricolage Grotesque. */
+#hero {
+  --font-display: "Bricolage Grotesque", "Plus Jakarta Sans", system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   /* l'espace de Plus Jakarta est étroite, et les titres resserrés (letter-spacing négatif) la réduisent encore */
   word-spacing: .08em;
+  font-family: var(--font-sans);
 }
-/* grands titres : fortement resserrés, il leur faut davantage d'espace entre les mots */
-h1, h2 { word-spacing: .14em; }
+/* grands titres de la zone d'accueil : fortement resserrés, il leur faut davantage d'espace entre les mots */
+#hero h1, #hero h2 { word-spacing: .14em; }
 /* les champs et boutons n'héritent ni de la police ni de l'espacement des mots par défaut */
 button, input, select, textarea { font-family: inherit; word-spacing: inherit; }
 /* Menus déroulants, partout : flèche or dessinée et placée à l'intérieur du champ (la flèche du navigateur collait au bord),
