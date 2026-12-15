@@ -709,6 +709,9 @@ test('remboursements depuis l\'app : motif et PIN obligatoires, par article, par
   assert.equal(op.reason, 'Casque indisponible');
   const again = await refund({ pin: '2580', reason: 'Casque indisponible', ref: 'R-1' });
   assert.equal(again.body.error.code, 'line_already_refunded');
+  // Le site renvoie sa répartition sans le savoir : l'article reste remboursé
+  const resent = await api('POST', `/v1/payments/${pay.body.id}`, { token: state.sk, body: { breakdown: lines } });
+  assert.equal(resent.body.breakdown.find((l) => l.ref === 'R-1').refunded, true);
 
   // Partiel, puis trop, puis tout le reste
   const part = await refund({ pin: '2580', reason: 'Geste commercial', amount: 1000 });

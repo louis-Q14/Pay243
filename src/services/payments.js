@@ -127,8 +127,13 @@ export async function updatePaymentInfo(p, body = {}) {
   const fields = {};
   const refs = parseOrderRefs(body.order_refs);
   if (refs) fields.order_refs = JSON.stringify(refs);
-  const lines = parseBreakdown(body.breakdown, p.amount);
-  if (lines) fields.breakdown = lines.length ? JSON.stringify(lines) : null;
+  let lines = parseBreakdown(body.breakdown, p.amount);
+  if (lines) {
+    // Un article remboursé dans Pay243 le reste : un nouvel envoi de la répartition ne peut pas l'annuler.
+    const refunded = new Set((parseJson(p.breakdown, null) || []).filter((l) => l?.refunded).map((l) => l.ref));
+    lines = lines.map((l) => (refunded.has(l.ref) ? { ...l, refunded: true } : l));
+    fields.breakdown = lines.length ? JSON.stringify(lines) : null;
+  }
   if (body.metadata !== undefined) {
     const merged = { ...parseJson(p.metadata, {}), ...assertMetadata(body.metadata) };
     for (const k of Object.keys(merged)) if (merged[k] === null) delete merged[k];
