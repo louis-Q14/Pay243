@@ -6,13 +6,6 @@
 <title>Mon wallet — Pay243</title>
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
-<link rel="manifest" href="/manifest.webmanifest">
-<meta name="theme-color" content="#0d0c0a">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Pay243">
-<script src="/assets/theme.js"></script>
 <link rel="preload" href="/assets/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/fonts.css">
 <link rel="stylesheet" href="/assets/style.css">
@@ -358,7 +351,6 @@
 </style>
 <link rel="stylesheet" href="/assets/kuba.css">
 <link rel="stylesheet" href="/assets/wallet.css">
-<link rel="stylesheet" href="/assets/poches.css">
 <style>
   /* Fenêtre « Complétez votre compte » : largeur d'une page A4 (210 mm), champs sur deux colonnes */
   #complete .modal { max-width: 794px; width: 100%; padding: 36px 44px 30px; }
@@ -380,7 +372,6 @@
 <body>
 <header class="top">
   <a href="/" class="brand" style="text-decoration:none;color:inherit"><img src="/assets/logo.png" alt="Pay243" class="logo-img"></a>
-  <div class="theme-seg" aria-label="Thème de l'app"></div>
   <div id="who" class="muted"></div>
 </header>
 
@@ -453,9 +444,9 @@
 <main id="app" class="hidden">
   <div class="tabs">
     <button class="on" data-tab="home"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7Z"/><path d="M4 7l11-3v3M16 13.5h.01"/></svg>Wallet</button>
-    <button data-tab="fx"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7"/></svg><span class="t-l" data-short="Convertir">Convertisseur</span></button>
-    <button data-tab="cards"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg><span class="t-l" data-short="Cartes">Mes cartes</span></button>
-    <button data-tab="merchant" class="hidden"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h16l-1-4H5L4 9Z"/><path d="M5 9v10h14V9M10 19v-5h4v5"/></svg><span class="t-l" data-short="Marchand">Espace marchand</span></button>
+    <button data-tab="fx"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7"/></svg>Convertisseur</button>
+    <button data-tab="cards"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg>Mes cartes</button>
+    <button data-tab="merchant" class="hidden"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h16l-1-4H5L4 9Z"/><path d="M5 9v10h14V9M10 19v-5h4v5"/></svg>Espace marchand</button>
     <a class="tab-link" id="sup-link" href="/messages" title="Le support vous a répondu" hidden>Messages <span class="badge" id="sup-badge"></span></a>
     <span class="kuba-ind" aria-hidden="true"></span>
   </div>
@@ -468,39 +459,24 @@
    </div>
    <div class="home">
     <div class="home-side">
-    <!-- Les deux poches : francs à gauche, dollars à droite, cousues d'or. On fait glisser le jeton d'une poche
-         vers l'autre (convertir), sur un visage (envoyer) ou vers le bas (retirer). Chaque geste a aussi son bouton. -->
-    <div class="poches" id="poches">
-      <div class="po-top"><span id="pl-name">Solde disponible</span><span class="po-rate" id="po-rate"></span></div>
-      <ul class="faces" id="faces" aria-label="Envoyer à un contact"></ul>
-      <div class="po-pair">
-        <div class="poche cdf balance" data-cur="CDF">
-          <span class="po-cur">Francs congolais</span>
-          <div class="amt" id="bal-CDF">—</div>
-          <button type="button" class="jeton" data-cur="CDF" aria-haspopup="dialog" aria-label="Poche francs : glisser le jeton, ou appuyer pour choisir une opération">FC</button>
-        </div>
-        <span class="couture" aria-hidden="true"></span>
-        <div class="poche usd balance" data-cur="USD">
-          <span class="po-cur">Dollars US</span>
-          <div class="amt" id="bal-USD">—</div>
-          <button type="button" class="jeton" data-cur="USD" aria-haspopup="dialog" aria-label="Poche dollars : glisser le jeton, ou appuyer pour choisir une opération">$</button>
-        </div>
-      </div>
-      <div class="po-out" id="po-out"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v13M6 11l6 6 6-6M5 20h14"/></svg>Retirer<small>Mobile Money ou banque</small></div>
-      <p class="po-hint" id="po-hint" hidden>Attrapez un jeton d'or : vers l'autre poche pour <b>convertir</b>, sur un visage pour <b>envoyer</b>, en bas pour <b>retirer</b>.</p>
+    <!-- La pochette : les deux soldes dans un seul objet, filet de dorure et fil RDC au pied -->
+    <div class="plaque">
+      <div class="pl-top"><span id="pl-name">Solde disponible</span><span aria-hidden="true">CDF · USD</span></div>
+      <div class="balance cdf"><small>Franc congolais</small><div class="amt" id="bal-CDF">—</div></div>
+      <div class="balance usd"><small>Dollar US</small><div class="amt" id="bal-USD">—</div></div>
       <div class="pl-acct" id="pl-acct" hidden><small id="acct-label">N° de compte</small><span class="acct-no" id="acct-no"></span><button type="button" class="link" data-copy-acct="#acct-no">Copier</button></div>
+      <div class="pl-thread" aria-hidden="true"></div>
     </div>
-    <!-- Les mêmes opérations en boutons, toujours visibles -->
+    <!-- Les actions : une liste de titres, la première est la plage « en cours » (or plein) -->
     <div class="actions" role="group" aria-label="Opérations">
-      <button class="ghost" data-open="topup"><span>Recharger</span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
-      <button class="ghost" data-open="send"><span>Envoyer</span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></button>
-      <button class="ghost" data-open="withdraw"><span>Retirer</span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7 7 17M15 17H7V9"/></svg></button>
-      <button class="ghost" data-open="convert"><span>Convertir</span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7"/></svg></button>
+      <button class="ghost" data-open="topup"><i aria-hidden="true">A1</i><span>Recharger</span><span class="dots" aria-hidden="true"></span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+      <button class="ghost" data-open="send"><i aria-hidden="true">A2</i><span>Envoyer</span><span class="dots" aria-hidden="true"></span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17 17 7M9 7h8v8"/></svg></button>
+      <button class="ghost" data-open="withdraw"><i aria-hidden="true">A3</i><span>Retirer</span><span class="dots" aria-hidden="true"></span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7 7 17M15 17H7V9"/></svg></button>
+      <button class="ghost" data-open="convert"><i aria-hidden="true">A4</i><span>Convertir</span><span class="dots" aria-hidden="true"></span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7"/></svg></button>
     </div>
     <p class="muted" id="limits"></p>
     </div>
     <div class="home-main">
-    <div class="card next hidden" id="next"><h2>À suivre</h2><ul class="next-list" id="next-list"></ul></div>
     <div class="card hidden" id="kyc-box"></div>
     <div class="card hidden" id="sales-box"></div>
     <!-- Le carnet : l'historique groupé par jour, un fil relie les opérations -->
@@ -768,8 +744,6 @@ async function boot() {
       ? `Compte activé · niveau ${L.kyc_level} (${L.label}) — plafonds : ${L.perTxnUsd} $ par opération, ${L.dailyUsd} $ par jour, solde max ${L.maxBalanceUsd} $ (contre-valeur).`
       : 'Compte non activé : vérification d\'identité requise avant toute opération.';
     await Promise.all([loadWallets(), loadHistory(), loadCards(), loadKyc().catch(() => {})]);
-    renderNext(); // la vérification d'identité (KYC) est connue maintenant
-    if (ME.activated) requestAnimationFrame(() => window.pocheDemo?.());
     refreshSupportBadge(); startSupportPolling();
     if (ME.missing?.length) { openComplete(ME.missing); return; }
     try { sessionStorage.removeItem('pay243_new_key'); } catch {}
@@ -864,8 +838,6 @@ async function loadWallets() {
   PROTECTION = w.protection || null; // Protection des achats activée ou non (back-office)
   w.data.forEach((x) => {
     const el = $('#bal-' + x.currency), v = fmt(x.balance, x.currency);
-    // taille du solde dans sa poche : selon le nombre de caractères (le grand nombre tient toujours sur une ligne)
-    el.style.setProperty('--len', Math.max(4, v.replace(/\s*(FC|\$)$/, '').length));
     if (el.textContent === v) return;
     const first = el.textContent === '—';
     el.innerHTML = esc(v).replace(/ (FC|\$)$/, ' <span class="cur">$1</span>'); // l'unité porte l'or
@@ -874,7 +846,6 @@ async function loadWallets() {
   });
   window.FX = w.fx;
   window.BAL = Object.fromEntries(w.data.map((x) => [x.currency, x.balance]));
-  $('#po-rate').textContent = w.fx?.usd_to_cdf ? `1 $ = ${w.fx.usd_to_cdf.toLocaleString('fr-FR')} FC` : '';
   if (!$('#tab-fx').classList.contains('hidden')) renderFx();
   await loadSales().catch(() => {});
 }
@@ -1004,7 +975,6 @@ async function loadHistory() {
     lastDay = k;
     return head + histRow(x);
   }).join('') : '<li class="muted">Aucune opération pour l\'instant.</li>';
-  renderFaces(); renderNext();
 }
 /** Une ligne du carnet : l'heure seule, le jour est déjà dans l'intitulé au-dessus. */
 let PROTECTION = null;
@@ -1417,217 +1387,14 @@ const ACTIONS = {
       });
   },
 };
-/** Ouvre une opération, pré-remplie (devise, destinataire, montant…) quand elle vient d'un geste ou d'une suggestion. */
-async function runAction(name, pre = {}) {
+$$('[data-open]').forEach((b) => b.onclick = () => {
   if (ME && !ME.activated) {
     toast(VERIF === 'pending' ? 'Votre identité est en cours de vérification : les opérations seront disponibles dès l\'activation de votre compte.' : 'Activez d\'abord votre compte en vérifiant votre identité.', true);
     if (KYC?.can_submit) openKyc();
     return;
   }
-  await ACTIONS[name]();
-  const f = $('#modal-body form'); if (!f) return;
-  for (const [k, v] of Object.entries(pre)) {
-    const el = f.elements[k];
-    if (el && v != null && v !== '') { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }
-  }
-  // le premier champ encore vide prend la main (souvent le montant)
-  const next = [...f.elements].find((el) => el.matches('input:not([type=hidden]):not([type=radio])') && !el.value && !el.closest('.hidden'));
-  if (next && matchMedia('(pointer: fine)').matches) next.focus();
-}
-$$('[data-open]').forEach((b) => b.onclick = () => runAction(b.dataset.open));
-
-// ---------------- Les deux poches : contacts, « À suivre » et le geste du jeton ----------------
-const CUR_WORD = { CDF: 'francs', USD: 'dollars' };
-const minorToField = (m) => String(m / 100).replace('.', ',');
-const initials = (name) => String(name).replace(/\(.*?\)/g, '').trim().split(/\s+/).slice(0, 2).map((w) => w[0] || '').join('').toUpperCase() || '?';
-/** Contacts habituels : les destinataires des envois de cet historique, du plus fréquent au moins fréquent. */
-function frequentContacts() {
-  const by = new Map();
-  for (const x of HIST.values()) {
-    if (x.type !== 'transfer' || x.direction !== 'debit' || !x.metadata?.to) continue;
-    const to = x.metadata.to, name = String(x.counterparty || '').split(' → ')[1] || to;
-    const c = by.get(to) || { to, name, n: 0, last: x };
-    c.n++; if (new Date(x.created_at) > new Date(c.last.created_at)) c.last = x;
-    by.set(to, c);
-  }
-  return [...by.values()].sort((a, b) => b.n - a.n || new Date(b.last.created_at) - new Date(a.last.created_at));
-}
-let CONTACTS = [];
-function renderFaces() {
-  CONTACTS = frequentContacts().slice(0, 6);
-  const first = (n) => esc(String(n).split(/\s+/)[0]);
-  $('#faces').innerHTML = CONTACTS.map((c, i) => `<li><button type="button" class="face" data-face="${i}" aria-label="Envoyer à ${esc(c.name)}"><i aria-hidden="true">${esc(initials(c.name))}</i><span>${first(c.name)}</span></button></li>`).join('')
-    + `<li><button type="button" class="face other" data-face="" aria-label="Envoyer à un autre destinataire"><i aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></i><span>Autre</span></button></li>`;
-}
-$('#faces').addEventListener('click', (e) => {
-  const b = e.target.closest('[data-face]'); if (!b) return;
-  const c = CONTACTS[b.dataset.face];
-  runAction('send', c ? { to: c.to, currency: c.last.currency } : {});
+  ACTIONS[b.dataset.open]();
 });
-/** « À suivre » : les opérations en attente, puis l'envoi que l'on fait d'habitude (toujours présenté comme une suggestion). */
-function renderNext() {
-  const items = [];
-  [...HIST.values()].filter((x) => x.status === 'pending' || x.status === 'processing').slice(0, 2).forEach((x) => items.push(
-    `<li><button type="button" data-next-txn="${esc(x.id)}"><span class="mk wait" aria-hidden="true">${TXN_ICON[x.type] || ''}</span>
-      <span><b>${esc(txnTitle(x))}</b> · ${esc(fmt(x.amount, x.currency))}<br><span class="muted">${esc(STATUS_LABEL[x.status] || x.status)}, on vous prévient dès que c'est confirmé.</span></span><span class="tag">En attente</span></button></li>`));
-  const habit = CONTACTS.find((c) => c.n >= 2);
-  if (habit) {
-    const x = habit.last;
-    items.push(`<li><button type="button" data-next-send="${esc(habit.to)}"><span class="mk" aria-hidden="true">${TXN_ICON.transfer}</span>
-      <span>Envoyer <b>${esc(fmt(x.amount, x.currency))}</b> à <b>${esc(habit.name)}</b><br><span class="muted">Comme vos ${habit.n} derniers envois. Rien ne part sans votre PIN.</span></span><span class="tag go">Suggestion</span></button></li>`);
-  }
-  if (ME && !ME.activated && KYC?.can_submit) items.unshift(`<li><button type="button" data-next-kyc><span class="mk" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 4.5 3 8.5 7 10 4-1.5 7-5.5 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/></svg></span>
-      <span><b>Vérifier mon identité</b><br><span class="muted">Les poches s'ouvrent dès que votre compte est activé.</span></span><span class="tag go">À faire</span></button></li>`);
-  $('#next-list').innerHTML = items.join('');
-  $('#next').classList.toggle('hidden', !items.length);
-}
-$('#next-list').addEventListener('click', (e) => {
-  const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.nextTxn) return openTxn(b.dataset.nextTxn);
-  if ('nextKyc' in b.dataset) return openKyc();
-  const c = CONTACTS.find((k) => k.to === b.dataset.nextSend);
-  if (c) runAction('send', { to: c.to, amount: minorToField(c.last.amount), currency: c.last.currency });
-});
-
-/** Ce que fait le jeton d'une poche selon l'endroit où on le lâche. */
-function dropAt(x, y, cur) {
-  const el = document.elementFromPoint(x, y);
-  const face = el?.closest('.face');
-  if (face) {
-    const c = CONTACTS[face.dataset.face];
-    return { el: face, label: c ? `Envoyer à ${c.name.split(/\s+/)[0]}` : 'Envoyer…', act: 'send', pre: c ? { to: c.to, currency: cur } : { currency: cur } };
-  }
-  const poche = el?.closest('.poche');
-  if (poche && poche.dataset.cur !== cur) {
-    const to = poche.dataset.cur;
-    return { el: poche, label: `Convertir en ${CUR_WORD[to]}`, act: 'convert', pre: { from_currency: cur, to_currency: to } };
-  }
-  const out = el?.closest('#po-out');
-  if (out) return { el: out, label: 'Retirer', act: 'withdraw', pre: { currency: cur } };
-  return null;
-}
-/** Liste des opérations d'une poche : appui simple, appui long ou clavier sur le jeton. */
-function openPocheMenu(cur) {
-  const other = cur === 'CDF' ? 'USD' : 'CDF';
-  const bal = window.BAL?.[cur];
-  const row = (attrs, icon, text, note = '') => `<button type="button" ${attrs}>${TXN_ICON[icon]}<span>${text}</span>${note ? `<small>${note}</small>` : ''}</button>`;
-  openModal(`<h3>Poche ${CUR_WORD[cur]}</h3><p class="muted">${bal != null ? `Disponible : <b>${esc(fmt(bal, cur))}</b>` : ''}</p>
-    <div class="po-menu">
-      ${row(`data-go="convert" data-from="${cur}"`, 'conversion', `Convertir en ${CUR_WORD[other]}`)}
-      ${CONTACTS.slice(0, 3).map((c, i) => row(`data-go="send" data-face="${i}"`, 'transfer', `Envoyer à ${esc(c.name)}`)).join('')}
-      ${row('data-go="send"', 'transfer', CONTACTS.length ? 'Envoyer à quelqu\'un d\'autre' : 'Envoyer de l\'argent')}
-      ${row('data-go="withdraw"', 'withdrawal', 'Retirer', 'Mobile Money ou banque')}
-      ${row('data-go="topup"', 'topup', `Recharger en ${CUR_WORD[cur]}`)}
-    </div>`);
-  $$('#modal-body [data-go]').forEach((b) => b.onclick = () => {
-    const c = CONTACTS[b.dataset.face];
-    const pre = b.dataset.go === 'convert' ? { from_currency: cur, to_currency: other } : b.dataset.go === 'send' && c ? { to: c.to, currency: cur } : { currency: cur };
-    closeModal(); runAction(b.dataset.go, pre);
-  });
-}
-(() => {
-  const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const buzz = () => { try { navigator.vibrate?.(8); } catch {} };
-  const SEEN = 'pay243_poches_ok';
-  const seen = () => { try { return !!localStorage.getItem(SEEN); } catch { return true; } };
-  const markSeen = () => { try { localStorage.setItem(SEEN, '1'); } catch {} $('#po-hint').hidden = true; };
-  $('#po-hint').hidden = seen();
-  let D = null; // geste en cours
-  const ghost = (j) => {
-    const g = document.createElement('div');
-    g.className = 'jeton-vol'; g.setAttribute('aria-hidden', 'true');
-    g.innerHTML = `${esc(j.textContent)}<span class="lbl"></span>`;
-    document.body.appendChild(g); return g;
-  };
-  const place = (g, x, y, s = 1.08) => { g.style.transform = `translate(${x}px, ${y}px) scale(${s})`; };
-  const target = (t) => {
-    if (D.t?.el === t?.el) return;
-    D.t?.el.classList.remove('vise');
-    D.t = t; t?.el.classList.add('vise');
-    D.g.querySelector('.lbl').textContent = t?.label || '';
-    if (t) buzz();
-  };
-  function end(e, cancel) {
-    if (!D) return;
-    const d = D; D = null;
-    clearTimeout(d.long);
-    d.j.releasePointerCapture?.(e.pointerId);
-    if (!d.moved) { d.g?.remove(); return; }
-    d.t?.el.classList.remove('vise');
-    d.j.classList.remove('porte');
-    d.j.dataset.dragged = '1'; setTimeout(() => delete d.j.dataset.dragged, 0);
-    if (d.t && !cancel) {
-      d.g.remove(); markSeen();
-      runAction(d.t.act, d.t.pre);
-      return;
-    }
-    // lâché nulle part : le jeton revient dans sa poche
-    const r = d.j.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
-    if (still()) return d.g.remove();
-    d.g.animate([{ transform: d.g.style.transform }, { transform: `translate(${x}px, ${y}px) scale(1)` }], { duration: 380, easing: 'cubic-bezier(.16, 1, .3, 1)' }).finished.finally(() => d.g.remove());
-  }
-  $$('.jeton').forEach((j) => {
-    j.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || D) return;
-      j.setPointerCapture(e.pointerId);
-      D = { j, cur: j.dataset.cur, x0: e.clientX, y0: e.clientY, moved: false, t: null, g: null };
-      // appui long sans bouger : la liste des opérations
-      D.long = setTimeout(() => { if (D && !D.moved) { D = null; buzz(); j.dataset.dragged = '1'; openPocheMenu(j.dataset.cur); setTimeout(() => delete j.dataset.dragged, 400); } }, 480);
-    });
-    j.addEventListener('pointermove', (e) => {
-      if (!D || D.j !== j) return;
-      if (!D.moved) {
-        if (Math.hypot(e.clientX - D.x0, e.clientY - D.y0) < 7) return;
-        D.moved = true; clearTimeout(D.long);
-        D.g = ghost(j); j.classList.add('porte');
-      }
-      place(D.g, e.clientX, e.clientY);
-      target(dropAt(e.clientX, e.clientY, D.cur));
-    });
-    j.addEventListener('pointerup', (e) => end(e));
-    j.addEventListener('pointercancel', (e) => end(e, true));
-    // appui simple ou clavier (Entrée, Espace) : la liste des mêmes opérations
-    j.addEventListener('click', () => { if (!j.dataset.dragged) openPocheMenu(j.dataset.cur); });
-    j.addEventListener('contextmenu', (e) => e.preventDefault());
-  });
-  addEventListener('keydown', (e) => { if (e.key === 'Escape' && D) end(e, true); });
-
-  // Premier lancement : le jeton des francs fait une fois le trajet vers la poche des dollars, tout seul.
-  window.pocheDemo = () => {
-    if (seen() || still() || $('#app').classList.contains('hidden')) return;
-    const j = $('.jeton[data-cur="CDF"]'), to = $('.poche.usd'); if (!j?.offsetWidth) return;
-    const a = j.getBoundingClientRect(), b = to.getBoundingClientRect();
-    const ax = a.left + a.width / 2, ay = a.top + a.height / 2, bx = b.left + b.width * .45, by = b.top + b.height * .55;
-    const g = ghost(j); g.querySelector('.lbl').textContent = 'Convertir en dollars';
-    j.classList.add('porte');
-    g.animate([
-      { transform: `translate(${ax}px, ${ay}px) scale(1)` },
-      { transform: `translate(${(ax + bx) / 2}px, ${Math.min(ay, by) - 40}px) scale(1.1)`, offset: .45 },
-      { transform: `translate(${bx}px, ${by}px) scale(1.08)`, offset: .7 },
-      { transform: `translate(${ax}px, ${ay}px) scale(1)` },
-    ], { duration: 2400, delay: 700, easing: 'cubic-bezier(.65, 0, .35, 1)', fill: 'both' }).finished.finally(() => { g.remove(); j.classList.remove('porte'); });
-  };
-})();
-
-// Feuilles du téléphone : on les fait descendre du doigt par leur poignée pour les fermer.
-(() => {
-  const m = $('#modal-body');
-  let s = null;
-  m.addEventListener('pointerdown', (e) => {
-    if (!matchMedia('(max-width: 560px)').matches || m.scrollTop > 0) return;
-    if (e.clientY - m.getBoundingClientRect().top > 34 || e.target.closest('input, select, textarea, button, a')) return;
-    s = { y0: e.clientY, id: e.pointerId }; m.setPointerCapture(e.pointerId); m.style.transition = 'none';
-  });
-  m.addEventListener('pointermove', (e) => { if (s) m.style.transform = `translateY(${Math.max(0, e.clientY - s.y0)}px)`; });
-  const up = (e) => {
-    if (!s) return;
-    const dy = e.clientY - s.y0; s = null;
-    m.style.transition = 'transform .3s cubic-bezier(.16, 1, .3, 1)';
-    if (dy > 90) { m.style.transform = 'translateY(100%)'; setTimeout(() => { closeModal(); m.style.transform = ''; m.style.transition = ''; }, 220); }
-    else m.style.transform = '';
-  };
-  m.addEventListener('pointerup', up); m.addEventListener('pointercancel', up);
-})();
 
 // ---------------- Support ----------------
 // Pas de bouton « Aide » ici : un lien « Messages » n'apparaît que lorsqu'une réponse du support attend.
