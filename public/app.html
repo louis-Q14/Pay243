@@ -456,7 +456,7 @@
     <button data-tab="fx"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7"/></svg><span class="t-l" data-short="Convertir">Convertisseur</span></button>
     <button data-tab="cards"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 10h18M7 15h4"/></svg><span class="t-l" data-short="Cartes">Mes cartes</span></button>
     <button data-tab="merchant" class="hidden"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h16l-1-4H5L4 9Z"/><path d="M5 9v10h14V9M10 19v-5h4v5"/></svg><span class="t-l" data-short="Marchand">Espace marchand</span></button>
-    <a class="tab-link" id="sup-link" href="/messages" title="Le support vous a répondu" hidden>Messages <span class="badge" id="sup-badge"></span></a>
+    <a class="tab-link" id="sup-link" href="/messages"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4V5Z"/><path d="M8 9h8M8 12h5"/></svg><span class="t-l" data-short="Messages">Messages</span> <span class="badge" id="sup-badge" hidden></span></a>
     <span class="kuba-ind" aria-hidden="true"></span>
   </div>
 
@@ -486,9 +486,9 @@
           <button type="button" class="jeton" data-cur="USD" aria-haspopup="dialog" aria-label="Poche dollars : glisser le jeton, ou appuyer pour choisir une opération">$</button>
         </div>
       </div>
-      <div class="po-out" id="po-out"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v13M6 11l6 6 6-6M5 20h14"/></svg>Retirer<small>Mobile Money ou banque</small></div>
+      <div class="po-out" id="po-out"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v13M6 11l6 6 6-6M5 20h14"/></svg><span class="po-out-t">Retirer<small>Mobile Money ou banque</small></span>
+        <button type="button" class="link po-in" data-open="topup"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Recharger</button></div>
       <p class="po-hint" id="po-hint" hidden>Attrapez un jeton d'or : vers l'autre poche pour <b>convertir</b>, sur un visage pour <b>envoyer</b>, en bas pour <b>retirer</b>.</p>
-      <div class="pl-acct" id="pl-acct" hidden><small id="acct-label">N° de compte</small><span class="acct-no" id="acct-no"></span><button type="button" class="link" data-copy-acct="#acct-no">Copier</button></div>
     </div>
     <!-- Les mêmes opérations en boutons, toujours visibles -->
     <div class="actions" role="group" aria-label="Opérations">
@@ -497,6 +497,7 @@
       <button class="ghost" data-open="withdraw"><span>Retirer</span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M17 7 7 17M15 17H7V9"/></svg></button>
       <button class="ghost" data-open="convert"><span>Convertir</span><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7"/></svg></button>
     </div>
+    <div class="pl-acct" id="pl-acct" hidden><small id="acct-label">N° de compte</small><span class="acct-no" id="acct-no"></span><button type="button" class="link" data-copy-acct="#acct-no">Copier</button></div>
     <p class="muted" id="limits"></p>
     </div>
     <div class="home-main">
@@ -827,7 +828,7 @@ function renderSwitch(accounts) {
       <span class="w-bal">${esc(tabBal(a))}</span></button>`;
   }).join('');
   $$('#w-list [data-acc]').forEach((b) => b.onclick = () => { if (b.dataset.acc !== ACCOUNT) setAccount(b.dataset.acc).catch((e) => toast(e.message, true)); });
-  $('#w-list [aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  $('#w-list [aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
 }
 // Clavier : flèches gauche / droite entre les onglets
 $('#w-list').addEventListener('keydown', (e) => {
@@ -1426,9 +1427,26 @@ async function runAction(name, pre = {}) {
   }
   await ACTIONS[name]();
   const f = $('#modal-body form'); if (!f) return;
+  const fixed = [];
   for (const [k, v] of Object.entries(pre)) {
     const el = f.elements[k];
-    if (el && v != null && v !== '') { el.value = v; el.dispatchEvent(new Event('change', { bubbles: true })); }
+    if (el && v != null && v !== '') {
+      el.value = v; el.dispatchEvent(new Event('change', { bubbles: true }));
+      if (el.tagName === 'SELECT') fixed.push(el);
+    }
+  }
+  // Ce que le geste a déjà choisi (devises) est résumé en une ligne : la feuille ne demande plus que le montant et le PIN.
+  if (fixed.length) {
+    const CUR_NAME = { CDF: 'francs congolais', USD: 'dollars US' };
+    const from = f.elements.from_currency?.value, to = f.elements.to_currency?.value;
+    const txt = name === 'convert' && from && to ? `Des ${CUR_NAME[from]} vers les ${CUR_NAME[to]}` : `En ${CUR_NAME[f.elements.currency?.value] || f.elements.currency?.value}`;
+    const hide = (el) => { el.classList.add('is-pre'); const lb = el.previousElementSibling; if (lb?.tagName === 'LABEL') lb.classList.add('is-pre'); };
+    fixed.forEach(hide);
+    const sum = document.createElement('p');
+    sum.className = 'pre-sum';
+    sum.innerHTML = `<span>${esc(txt)}</span><button type="button" class="link">Modifier</button>`;
+    sum.querySelector('button').onclick = () => { f.querySelectorAll('.is-pre').forEach((x) => x.classList.remove('is-pre')); sum.remove(); };
+    f.prepend(sum);
   }
   // le premier champ encore vide prend la main (souvent le montant)
   const next = [...f.elements].find((el) => el.matches('input:not([type=hidden]):not([type=radio])') && !el.value && !el.closest('.hidden'));
@@ -1503,7 +1521,7 @@ function dropAt(x, y, cur) {
     return { el: poche, label: `Convertir en ${CUR_WORD[to]}`, act: 'convert', pre: { from_currency: cur, to_currency: to } };
   }
   const out = el?.closest('#po-out');
-  if (out) return { el: out, label: 'Retirer', act: 'withdraw', pre: { currency: cur } };
+  if (out && !el.closest('.po-in')) return { el: out, label: 'Retirer', act: 'withdraw', pre: { currency: cur } };
   return null;
 }
 /** Liste des opérations d'une poche : appui simple, appui long ou clavier sur le jeton. */
@@ -1632,7 +1650,10 @@ function openPocheMenu(cur) {
 // ---------------- Support ----------------
 // Pas de bouton « Aide » ici : un lien « Messages » n'apparaît que lorsqu'une réponse du support attend.
 const SUP = { timer: null };
-function setSupBadge(n) { $('#sup-link').hidden = !n; $('#sup-badge').textContent = n || ''; }
+function setSupBadge(n) {
+  $('#sup-badge').hidden = !n; $('#sup-badge').textContent = n || '';
+  $('#sup-link').title = n ? 'Le support vous a répondu' : 'Vos échanges avec le support';
+}
 async function refreshSupportBadge() { try { setSupBadge((await api('GET', '/v1/support/unread')).unread); } catch {} }
 function startSupportPolling() {
   if (SUP.timer) return;

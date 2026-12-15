@@ -112,7 +112,7 @@ header.top #who { margin-left: 0; }
 .face.vise i { transform: scale(1.16); background: var(--p-or); color: var(--p-on-or); box-shadow: 0 0 0 3px var(--p-or), 0 12px 22px -10px rgba(0, 0, 0, .55); }
 
 /* La paire : deux poches pleines, cousues au milieu par un point d'or */
-.po-pair { position: relative; display: grid; grid-template-columns: 1fr 1fr; min-height: clamp(250px, 38vh, 340px); border-radius: 2px; overflow: hidden; box-shadow: 0 28px 50px -30px rgba(0, 0, 0, .55); }
+.po-pair { position: relative; display: grid; grid-template-columns: 1fr 1fr; min-height: clamp(220px, 30vh, 280px); border-radius: 2px; overflow: hidden; box-shadow: 0 28px 50px -30px rgba(0, 0, 0, .55); }
 .poche.balance {
   container-type: inline-size; position: relative; display: flex; flex-direction: column; gap: 0;
   margin: 0; padding: 18px 18px 16px; border: 0; border-radius: 0; overflow: visible; color: var(--k-ivory);
@@ -123,6 +123,9 @@ header.top #who { margin-left: 0; }
 .poche.usd { background: var(--k-raise); align-items: flex-end; text-align: right; }
 html[data-theme="blanc"] .poche.cdf { background: var(--k-raise); }
 html[data-theme="blanc"] .poche.usd, html[data-theme="panda"] .poche.usd { background: var(--k-deep); }
+html[data-theme="noir"] .poche.cdf { background: var(--k-panel); }
+html[data-theme="noir"] .poche.usd { background: var(--k-raise); }
+html[data-theme="noir"] .po-pair { box-shadow: 0 0 0 1px var(--k-line), 0 28px 50px -30px rgba(0, 0, 0, .7); }
 html[data-theme="blanc"] .po-pair { box-shadow: 0 0 0 1px var(--k-line), 0 24px 44px -32px rgba(60, 45, 20, .45); }
 html[data-theme="panda"] .po-pair { box-shadow: 0 0 0 1px #0d0c0a, 0 24px 44px -30px rgba(0, 0, 0, .5); }
 .couture {
@@ -143,9 +146,9 @@ html[data-theme="panda"] .po-pair { box-shadow: 0 0 0 1px #0d0c0a, 0 24px 44px -
 .jeton {
   position: relative; display: grid; place-items: center; flex: none;
   width: 62px; height: 62px; margin: 18px 0 0; padding: 0; border: 0; border-radius: 50% !important;
-  background: var(--p-or) radial-gradient(circle at 34% 28%, var(--p-or-hi), var(--p-or) 46%, var(--p-or-deep)) !important; color: var(--p-on-or) !important;
+  background: var(--p-or) !important; color: var(--p-on-or) !important;
   font: 800 15px/1 var(--font-display); letter-spacing: -.01em;
-  box-shadow: inset 0 0 0 3px rgba(255, 255, 255, .22), inset 0 0 0 6px rgba(156, 122, 53, .55), 0 12px 20px -10px rgba(0, 0, 0, .6);
+  box-shadow: inset 0 0 0 1px var(--p-or-deep), 0 10px 18px -10px rgba(0, 0, 0, .55);
   cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   transition: transform .3s var(--w-ease), opacity .2s;
 }
@@ -169,7 +172,15 @@ html[data-theme="blanc"] .poche.usd.vise, html[data-theme="panda"] .poche.usd.vi
   transition: background-color .3s var(--w-ease), border-color .3s var(--w-ease), transform .3s var(--w-ease);
 }
 .po-out .ico { width: 20px; height: 20px; color: var(--k-gold); }
-.po-out small { margin-left: auto; font-size: 12.5px; font-weight: 600; color: var(--k-mute); }
+.po-out-t { display: grid; line-height: 1.25; }
+.po-out small { font-size: 12.5px; font-weight: 600; color: var(--k-mute); }
+.po-out .po-in { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 0 auto; padding: 8px 0 8px 12px; min-height: 40px; color: var(--k-gold); font-size: 14px; font-weight: 700; }
+.po-out .po-in .ico { width: 18px; height: 18px; }
+/* feuille pré-remplie par un geste : les devises déjà choisies tiennent en une ligne */
+.is-pre { display: none !important; }
+.pre-sum { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 10px 0 4px; padding: 10px 12px; border: 1px solid var(--k-line-2); border-radius: 2px; font-weight: 600; color: var(--k-ivory); }
+.pre-sum::first-letter { text-transform: uppercase; }
+.pre-sum .link { padding: 0; font-size: 14px; }
 .po-out.vise { border-style: solid; border-color: var(--p-or); background: color-mix(in srgb, var(--p-or) 16%, transparent); transform: translateY(2px); }
 
 /* Les mêmes gestes en boutons, toujours visibles */
@@ -190,9 +201,9 @@ html[data-theme="blanc"] .poche.usd.vise, html[data-theme="panda"] .poche.usd.vi
 .jeton-vol {
   position: fixed; left: 0; top: 0; z-index: 90; width: 62px; height: 62px; margin: -31px 0 0 -31px; pointer-events: none;
   display: grid; place-items: center; border-radius: 50%;
-  background: radial-gradient(circle at 34% 28%, var(--p-or-hi), var(--p-or) 46%, var(--p-or-deep)); color: var(--p-on-or);
+  background: var(--p-or); color: var(--p-on-or);
   font: 800 15px/1 var(--font-display);
-  box-shadow: inset 0 0 0 3px rgba(255, 255, 255, .22), inset 0 0 0 6px rgba(156, 122, 53, .55), 0 22px 30px -12px rgba(0, 0, 0, .6);
+  box-shadow: inset 0 0 0 1px var(--p-or-deep), 0 18px 26px -12px rgba(0, 0, 0, .55);
   will-change: transform;
 }
 .jeton-vol .lbl {
@@ -244,7 +255,15 @@ html[data-theme="blanc"] .poche.usd.vise, html[data-theme="panda"] .poche.usd.vi
 }
 @media (max-width: 560px) {
   .poches { gap: 12px; }
-  .po-pair { margin: 0 -12px; border-radius: 0; min-height: clamp(230px, 36vh, 300px); }
+  .po-pair { margin: 0 -12px; border-radius: 0; min-height: clamp(200px, 28vh, 240px); }
+  /* bandeau des wallets (entreprise) : compact, sans barre de défilement ni sur-titre */
+  .w-switch { gap: 8px; margin: 0 0 12px; }
+  .w-head { justify-content: flex-end; }
+  .w-label { display: none; }
+  .w-list { scrollbar-width: none; scroll-padding-inline: 12px; }
+  .w-list::-webkit-scrollbar { display: none; }
+  .w-list button { min-width: 0; padding: 9px 14px; flex-basis: auto !important; }
+  .w-list .w-bal { display: none; }
   .poche.balance { padding: 16px 14px 14px; }
   .jeton { width: 58px; height: 58px; font-size: 14px; }
   .home .actions { margin: 0 -12px; }
