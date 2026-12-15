@@ -7,7 +7,9 @@
 <link rel="icon" type="image/png" href="/favicon.png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <meta name="description" content="Centre de messages Pay243 : vos échanges avec le support.">
-<meta name="theme-color" content="#0b1424">
+<meta name="theme-color" content="#0d0c0a">
+<link rel="manifest" href="/manifest.webmanifest">
+<script src="/assets/theme.js"></script>
 <link rel="preload" href="/assets/fonts/plus-jakarta-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/assets/fonts.css">
 <style>
@@ -233,6 +235,7 @@
     .bubble { font-size: 13.5px; padding: 8px 11px; }
   }
 </style>
+<link rel="stylesheet" href="/assets/theme-pages.css">
 </head>
 <body>
 
@@ -240,6 +243,7 @@
   <div class="in">
     <a class="brand" href="/aide"><img src="/assets/logo.png" alt="Pay243"><span>Centre de messages</span></a>
     <nav aria-label="Navigation">
+      <div class="theme-seg" aria-label="Thème de l'app"></div>
       <a href="/aide">Centre d'aide</a>
       <a href="/app" data-member hidden>Mon wallet</a>
       <a href="/app?next=%2Fmessages" data-guest>Se connecter</a>
