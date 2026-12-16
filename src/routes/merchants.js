@@ -16,6 +16,7 @@ import { accessOf, assertMerchantEnabled, businessProfileOf, createMerchantAccou
 import { appUrl, notifyUser } from '../services/notify.js';
 import { archiveUnit, createUnit, listUnits, optionalUnit, payeeWallet, renameUnit, transferBetweenUnits, transferPaymentNet } from '../services/merchantUnits.js';
 import { feesOf } from '../services/merchantFees.js';
+import { paySeller } from '../services/sellerPayouts.js';
 import { HttpError, assertAmount, assertCurrency, now, percentFee } from '../util.js';
 
 // =====================================================================
@@ -263,6 +264,23 @@ merchantAdminRouter.post('/merchants/me/payments/:id/transfers', requireActivate
   }
   const t = await transferPaymentNet(m, req.params.id, { to: req.body?.to, amount: req.body?.amount });
   res.status(201).json({ ...t, payment: await paymentDetail(m.id, req.params.id) });
+});
+
+/**
+ * Payer le vendeur d'une vente (ligne de la répartition envoyée par le site marchand) : sa part est versée sur son
+ * compte Pay243, il est prévenu par email et le site marchand par webhook (payment.seller_paid). Code PIN requis.
+ */
+merchantAdminRouter.post('/merchants/me/payments/:id/seller-payouts', requireActivated, async (req, res) => {
+  const m = await enabledMerchantOf(req.user);
+  if (m.suspended_at) throw new HttpError(403, 'merchant_suspended', 'Votre espace marchand est suspendu : contactez le support.');
+  try {
+    await verifyPin(req.user, req.body?.pin);
+  } catch (e) {
+    if (e instanceof HttpError && !e.details) e.details = { field: 'pin' };
+    throw e;
+  }
+  const payout = await paySeller(m, req.user, req.params.id, { ref: req.body?.ref, recipient: req.body?.recipient });
+  res.status(201).json({ ...payout, payment: await paymentDetail(m.id, req.params.id) });
 });
 
 merchantAdminRouter.get('/merchants/me/outflows', async (req, res) => {

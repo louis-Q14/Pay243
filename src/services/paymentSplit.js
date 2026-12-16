@@ -46,10 +46,18 @@ export function parseBreakdown(raw, paymentAmount) {
         fees[k] = minor(v, `ligne ${i + 1} fees.${k}`);
       }
     }
+    // Email du compte Pay243 du vendeur (pour lui verser sa part) ; facultatif.
+    let sellerEmail = null;
+    if (l.seller_email != null && l.seller_email !== '') {
+      sellerEmail = String(l.seller_email).trim().toLowerCase();
+      if (sellerEmail.length > 254 || !/^[^\s@]+@[^\s@]+\.[a-z]{2,}$/.test(sellerEmail)) throw bad(`ligne ${i + 1} : seller_email invalide.`);
+    }
+    // Le versement au vendeur (payout) est tenu par Pay243 seul : jamais lu depuis l'envoi du marchand.
     return {
       ref,
       label: l.label ? String(l.label).slice(0, 120) : null,
       seller: l.seller ? String(l.seller).slice(0, 120) : null,
+      seller_email: sellerEmail,
       amount, platform_amount: platform, seller_amount: seller, fees,
       released: !!l.released,
       refunded: !!l.refunded,

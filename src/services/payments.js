@@ -129,9 +129,13 @@ export async function updatePaymentInfo(p, body = {}) {
   if (refs) fields.order_refs = JSON.stringify(refs);
   let lines = parseBreakdown(body.breakdown, p.amount);
   if (lines) {
-    // Un article remboursé dans Pay243 le reste : un nouvel envoi de la répartition ne peut pas l'annuler.
-    const refunded = new Set((parseJson(p.breakdown, null) || []).filter((l) => l?.refunded).map((l) => l.ref));
-    lines = lines.map((l) => (refunded.has(l.ref) ? { ...l, refunded: true } : l));
+    // Un article remboursé dans Pay243 le reste, un vendeur payé dans Pay243 aussi (vente libérée, trace du
+    // versement) : un nouvel envoi de la répartition ne peut pas l'annuler.
+    const prev = parseJson(p.breakdown, null) || [];
+    const refunded = new Set(prev.filter((l) => l?.refunded).map((l) => l.ref));
+    const paid = new Map(prev.filter((l) => l?.payout).map((l) => [l.ref, l.payout]));
+    lines = lines.map((l) => (refunded.has(l.ref) ? { ...l, refunded: true } : l))
+      .map((l) => (paid.has(l.ref) ? { ...l, released: true, payout: paid.get(l.ref) } : l));
     fields.breakdown = lines.length ? JSON.stringify(lines) : null;
   }
   if (body.metadata !== undefined) {
@@ -420,6 +424,7 @@ export async function refundPayment(paymentId, merchant, rawAmount, reason, opts
     line = (parseJson(p.breakdown, null) || []).find((l) => l.ref === String(opts.ref));
     if (!line) throw new HttpError(404, 'line_not_found', 'Article introuvable dans ce paiement.', { field: 'ref' });
     if (line.refunded) throw new HttpError(409, 'line_already_refunded', 'Cet article est déjà remboursé.', { field: 'ref' });
+    if (line.payout) throw new HttpError(409, 'seller_already_paid', 'Le vendeur de cet article a déjà été payé : remboursez l’acheteur par un montant partiel, après accord avec le vendeur.', { field: 'ref' });
   }
   const amount = rawAmount == null || rawAmount === '' ? (line ? Math.min(Number(line.amount), remaining) : remaining) : assertAmount(rawAmount);
   if (amount > remaining) throw new HttpError(400, 'amount_too_large', `Montant remboursable restant : ${remaining}.`, { field: 'amount' });

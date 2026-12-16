@@ -262,6 +262,52 @@ test('services : transfert d’un paiement reçu — seule la part de la platefo
   for (const row of await auditLedger()) assert.equal(Number(row.total), 0, `grand livre ${row.currency} déséquilibré`);
 });
 
+test('services : payer le vendeur — sa part d’une vente libérée arrive sur son compte Pay243, une seule fois', async () => {
+  await setup();
+  const seller = await register({ full_name: 'Jean Vendeur', password: 'motdepasse9', pin: '5172' });
+  const sellerEmail = seller.user.email;
+  const sk = (await owner('POST', '/keys', { mode: 'test', unit_id: S.shop })).body.secret_key;
+  const p = await api('POST', '/v1/payments', { token: sk, body: { amount: 4000, currency: 'USD', description: 'Commande 500200' } });
+  assert.equal((await pay(p.body.id)).status, 200);
+  const breakdown = (releasedB) => [
+    { ref: 'V-A', label: 'Montre', amount: 2400, seller_amount: 2000, platform_amount: 400, seller: 'Jean Vendeur', seller_email: sellerEmail, released: false },
+    { ref: 'V-B', label: 'Sac', amount: 1600, seller_amount: 1200, platform_amount: 400, seller: 'Jean Vendeur', seller_email: 'inconnu@nulle-part.cd', released: releasedB },
+  ];
+  assert.equal((await api('POST', `/v1/payments/${p.body.id}`, { token: sk, body: { order_refs: ['V-A', 'V-B'], breakdown: breakdown(true) } })).status, 200);
+  const sp = (body) => owner('POST', `/payments/${p.body.id}/seller-payouts`, { pin: '7391', ...body });
+
+  const escrow = await sp({ ref: 'V-A' });
+  assert.equal(escrow.body.error?.code, 'line_not_released', 'une vente non libérée reste en séquestre');
+  assert.equal(escrow.body.error?.details?.field, 'ref');
+  const unknown = await sp({ ref: 'V-B' });
+  assert.equal(unknown.body.error?.code, 'recipient_not_found', 'email du vendeur sans compte Pay243');
+  assert.equal(unknown.body.error?.details?.field, 'recipient');
+
+  const sellerUsd = async () => Number((await q.get("SELECT balance FROM wallets WHERE owner_type='user' AND owner_id=? AND currency='USD'", seller.user.id))?.balance || 0);
+  const s0 = await sellerUsd();
+  const shop0 = usdOf(await units(), S.shop);
+  const ok = await sp({ ref: 'V-B', recipient: sellerEmail });
+  assert.equal(ok.status, 201, `POST /v1/merchants/me/payments/:id/seller-payouts : ${JSON.stringify(ok.body)}`);
+  assert.equal(ok.body.amount, 1200);
+  assert.equal(ok.body.to.name, 'Jean Vendeur');
+  assert.equal(await sellerUsd(), s0 + 1200, 'la part du vendeur arrive sur son wallet Pay243');
+  assert.equal(usdOf(await units(), S.shop), shop0 - 1200, 'elle sort du service qui a encaissé');
+  const lineB = ok.body.payment.breakdown.find((l) => l.ref === 'V-B');
+  assert.equal(lineB.payout?.txn_id, ok.body.id, 'la vente garde la trace du versement');
+  const evt = await q.get("SELECT payload FROM webhook_events WHERE type='payment.seller_paid' ORDER BY created_at DESC LIMIT 1");
+  assert.equal(JSON.parse(evt.payload).data.seller_payout.ref, 'V-B', 'le site marchand est prévenu par webhook');
+
+  assert.equal((await sp({ ref: 'V-B', recipient: sellerEmail })).body.error?.code, 'seller_already_paid', 'jamais payé deux fois');
+  // Le site marchand renvoie la répartition (vente non libérée de son côté) : le versement fait dans Pay243 reste.
+  const resend = await api('POST', `/v1/payments/${p.body.id}`, { token: sk, body: { breakdown: breakdown(false) } });
+  const kept = resend.body.breakdown.find((l) => l.ref === 'V-B');
+  assert.equal(kept.released, true);
+  assert.equal(kept.payout?.txn_id, ok.body.id);
+  const refund = await owner('POST', `/payments/${p.body.id}/refunds`, { ref: 'V-B', reason: 'Article retourné', pin: '7391' });
+  assert.equal(refund.body.error?.code, 'seller_already_paid', 'pas de remboursement par article après paiement du vendeur');
+  for (const row of await auditLedger()) assert.equal(Number(row.total), 0, `grand livre ${row.currency} déséquilibré`);
+});
+
 test('services : le titulaire ne peut pas fermer son compte tant qu’un service a un solde', async () => {
   await setup();
   const r = await api('POST', '/v1/me/close', { token: S.biz.token, body: { password: 'motdepasse7', confirm: 'FERMER' } });
