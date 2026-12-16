@@ -65,6 +65,8 @@ export async function paySeller(m, owner, paymentId, body = {}) {
   const seller = await findSeller(expected);
   const unitName = p0.unit_id ? (await q.get('SELECT name FROM merchant_units WHERE id=?', p0.unit_id))?.name : null;
   const payer = unitName || m.name;
+  // Acheteur de la vente (compte Pay243 qui a payé), montré au vendeur dans la description du versement.
+  const buyer = p0.customer_user_id ? (await q.get('SELECT full_name FROM users WHERE id=?', p0.customer_user_id))?.full_name || null : null;
 
   const result = await tx(async () => {
     const p = await q.get('SELECT * FROM payments WHERE id=? FOR UPDATE', p0.id); // un même vendeur n'est jamais payé deux fois
@@ -93,9 +95,9 @@ export async function paySeller(m, owner, paymentId, body = {}) {
     const t = await createTxn({
       type: 'payout', status: 'succeeded', amount, currency: p.currency, method: 'wallet', from_wallet: fw.id, to_wallet: to.id,
       merchant_id: m.id, payment_id: p.id,
-      description: `Paiement vendeur — ${label}vente n° ${ref}`,
+      description: `Paiement vendeur — ${label}vente n° ${ref}${buyer ? ` — acheté par : ${buyer}` : ''}`,
       metadata: {
-        counterparty: `${payer} → ${seller.full_name}`, from: payer, to: seller.email || seller.phone,
+        counterparty: `${payer} → ${seller.full_name}`, from: payer, to: seller.email || seller.phone, ...(buyer ? { buyer } : {}),
         purpose: 'seller_payout', order_ref: ref, initiated_by: owner.id, ...(p.unit_id ? { from_unit: p.unit_id } : {}),
       },
     });
@@ -119,6 +121,7 @@ export async function paySeller(m, owner, paymentId, body = {}) {
         ['De', payer],
         ['Vente', `n° ${ref}`],
         ...(line.label ? [['Article', line.label]] : []),
+        ...(buyer ? [['Acheté par', buyer]] : []),
         ['Prix de la vente', formatMoney(Number(line.amount), payout.currency)],
         ['Date', new Date(payout.paid_at).toLocaleString('fr-FR', { timeZone: seller.timezone || 'Africa/Kinshasa' })],
         ['Référence', t.id],

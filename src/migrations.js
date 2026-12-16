@@ -741,4 +741,15 @@ UPDATE transactions t SET description = 'Remboursement Protection des achats —
   WHERE t.payment_id = p.id AND t.type = 'refund' AND t.description = 'Remboursement Protection des achats — ' || m.name;
 `,
   },
+  {
+    version: 26,
+    name: 'paiement des vendeurs : la description du versement indique l’acheteur (acheté par : nom)',
+    // Versements déjà faits (« Payer le vendeur ») : ajoute le nom du compte Pay243 qui a payé la commande.
+    sql: `
+UPDATE transactions t SET description = t.description || ' — acheté par : ' || u.full_name
+  FROM payments p JOIN users u ON u.id = p.customer_user_id
+  WHERE t.payment_id = p.id AND t.type = 'payout' AND t.metadata LIKE '%"purpose":"seller_payout"%'
+    AND t.description LIKE 'Paiement vendeur%' AND t.description NOT LIKE '%acheté par%' AND u.full_name IS NOT NULL;
+`,
+  },
 ];

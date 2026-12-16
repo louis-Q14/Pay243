@@ -309,6 +309,8 @@ test('services : payer le vendeur — sa part d’une vente libérée arrive sur
   assert.equal(usdOf(await units(), S.shop), shop0 - 1200, 'elle sort du service qui a encaissé');
   const lineB = ok.body.payment.breakdown.find((l) => l.ref === 'V-B');
   assert.equal(lineB.payout?.txn_id, ok.body.id, 'la vente garde la trace du versement');
+  const paidTxn = await q.get('SELECT description FROM transactions WHERE id=?', ok.body.id);
+  assert.equal(paidTxn.description, 'Paiement vendeur — Sac · vente n° V-B — acheté par : Esther Kalala', 'le vendeur voit qui a acheté');
   const evt = await q.get("SELECT payload FROM webhook_events WHERE type='payment.seller_paid' ORDER BY created_at DESC LIMIT 1");
   assert.equal(JSON.parse(evt.payload).data.seller_payout.ref, 'V-B', 'le site marchand est prévenu par webhook');
 
