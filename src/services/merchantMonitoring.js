@@ -7,6 +7,7 @@ import { q } from '../db.js';
 import { HttpError, parseJson } from '../util.js';
 import { serializePayment } from './payments.js';
 import { revenueState, splitOf } from './paymentSplit.js';
+import { paymentTransferState } from './merchantUnits.js';
 
 const PAID = ['succeeded', 'partially_refunded', 'refunded'];
 const PAYMENT_STATUSES = ['requires_payment', 'processing', ...PAID, 'failed', 'canceled', 'expired'];
@@ -130,6 +131,7 @@ export async function paymentDetail(merchantId, id) {
                                WHERE merchant_id = ? AND payload LIKE ? ORDER BY created_at LIMIT 50`, merchantId, `%"id":"${escapeLike(p.id)}"%`);
   return {
     ...monitoringPayment(p),
+    transfer: await paymentTransferState(p), // part transférable vers un autre compte de l'entreprise
     operations: txns.map((t) => ({
       // Encaissement : la protection des achats payée en plus par l'acheteur ne revient pas au marchand.
       id: t.id, type: t.type, status: t.status, amount: Number(t.amount) - (t.type === 'payment' ? Number(parseJson(t.metadata, {}).protection_fee || 0) : 0), fee: Number(t.fee), currency: t.currency,

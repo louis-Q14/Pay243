@@ -7,8 +7,8 @@
 import { config } from '../config.js';
 import { isUniqueViolation, q, tx } from '../db.js';
 import { createTxn, getWallet, lockWallet, move } from '../ledger.js';
-import { HttpError, assertAmount, assertCurrency, newId, now } from '../util.js';
-import { assertWithdrawal } from './paymentSplit.js';
+import { HttpError, assertAmount, assertCurrency, newId, now, parseJson } from '../util.js';
+import { assertWithdrawal, splitOf } from './paymentSplit.js';
 import { nextAccountNo } from './accountNumbers.js';
 
 export const MAX_UNITS = 20;
@@ -138,5 +138,80 @@ export async function transferBetweenUnits(m, body) {
     });
     await move(t.id, fw.id, tw.id, amount);
     return { id: t.id, object: 'internal_transfer', amount, currency, from: { id: fromId, name: label(from) }, to: { id: toId, name: label(to) }, created_at: t.created_at };
+  });
+}
+
+// ---------------- Transfert d'un paiement reçu vers un autre compte de l'entreprise ----------------
+const KEPT_PAID = ['succeeded', 'partially_refunded'];
+
+/**
+ * Ce qu'un paiement reçu permet de transférer. Si le site marchand a envoyé la répartition de la commande
+ * (breakdown : part des vendeurs et part de la plateforme, ex. SombaTeka), seule la part de la plateforme est
+ * transférable : la part des vendeurs reste sur le wallet qui a encaissé, pour les payer. Sans répartition :
+ * le net reçu (payé − commission Pay243 − remboursé). Moins ce qui a déjà été transféré pour ce paiement.
+ */
+export async function paymentTransferState(p) {
+  const split = splitOf(p);
+  const kept = KEPT_PAID.includes(p.status);
+  const net = kept ? Number(p.amount) - Number(p.fee) - Number(p.refunded_amount || 0) : 0;
+  const base = kept ? Math.max(0, split ? Number(split.platform_net) || 0 : net) : 0;
+  const { s } = await q.get(`SELECT COALESCE(SUM(amount),0)::bigint AS s FROM transactions
+                              WHERE payment_id=? AND type='internal_transfer' AND status='succeeded'`, p.id);
+  const transferred = Number(s);
+  return {
+    basis: split ? 'breakdown' : 'net',          // breakdown : part de la plateforme envoyée par le site marchand
+    net,                                          // net reçu sur le wallet
+    seller_total: split ? split.seller_total : 0, // part des vendeurs (reste sur le wallet)
+    transferable: base,                           // part transférable au total
+    transferred,                                  // déjà transféré
+    available: Math.max(0, base - transferred),   // transférable maintenant
+    from: p.unit_id || MAIN,
+  };
+}
+
+/**
+ * Transfère (instantané, sans frais) la part transférable d'un paiement reçu, depuis le wallet qui l'a encaissé
+ * vers le compte principal ou un autre service. body : { to, amount? } ; montant omis = tout le disponible.
+ * L'opération est rattachée au paiement (payment_id) : un même paiement ne peut pas être transféré deux fois.
+ */
+export async function transferPaymentNet(m, paymentId, body = {}) {
+  const toId = body.to || MAIN;
+  return tx(async () => {
+    const p = await q.get('SELECT * FROM payments WHERE id=? AND merchant_id=? FOR UPDATE', String(paymentId || ''), m.id);
+    if (!p) throw new HttpError(404, 'payment_not_found', 'Paiement introuvable.');
+    if (!KEPT_PAID.includes(p.status)) throw new HttpError(409, 'not_transferable', 'Seul un paiement réussi peut être transféré.');
+    const fromId = p.unit_id || MAIN;
+    if (toId === fromId) throw new HttpError(400, 'same_unit', 'Choisissez un autre compte que celui qui a reçu le paiement.', { field: 'to' });
+    let to = null;
+    try { to = toId === MAIN ? null : await activeUnit(m.id, toId); } catch (e) { if (e instanceof HttpError) e.details = { field: 'to' }; throw e; }
+    const from = p.unit_id ? await q.get('SELECT * FROM merchant_units WHERE id=?', p.unit_id) : null;
+    const label = (u) => (u ? u.name : 'Compte principal');
+    const st = await paymentTransferState(p);
+    const fmt = (n) => `${(n / 100).toFixed(2).replace('.', ',')} ${p.currency}`;
+    if (st.available <= 0) {
+      throw new HttpError(409, 'nothing_to_transfer', st.transferred ? 'La part transférable de ce paiement a déjà été transférée.' : 'Rien à transférer pour ce paiement.');
+    }
+    let amount = st.available;
+    if (body.amount != null && body.amount !== '') {
+      try { amount = assertAmount(body.amount); } catch (e) { if (e instanceof HttpError) e.details = { field: 'amount' }; throw e; }
+    }
+    if (amount > st.available) throw new HttpError(400, 'amount_too_large', `Montant transférable pour ce paiement : ${fmt(st.available)}.`, { field: 'amount' });
+    const fw = await lockWallet((await payeeWallet(m.id, p.unit_id, p.currency)).id);
+    if (Number(fw.balance) < amount) throw new HttpError(402, 'insufficient_funds', `Solde ${p.currency} insuffisant sur « ${label(from)} » (${fmt(Number(fw.balance))}).`, { field: 'amount' });
+    if (!p.unit_id) await assertWithdrawal(m.id, p.currency, amount, 'platform_revenue', Number(fw.balance));
+    const tw = await payeeWallet(m.id, to?.id, p.currency);
+    const order = (parseJson(p.order_refs, []) || [])[0];
+    const t = await createTxn({
+      type: 'internal_transfer', status: 'succeeded', amount, currency: p.currency, method: 'wallet', from_wallet: fw.id, to_wallet: tw.id,
+      merchant_id: m.id, payment_id: p.id,
+      description: `Transfert ${label(from)} → ${label(to)} — ${st.basis === 'breakdown' ? 'part de la plateforme' : 'net'} du paiement${order ? ` n° ${order}` : ''}`,
+      metadata: { counterparty: m.name, from_unit: from?.id || null, to_unit: to?.id || null, source_payment: p.id, basis: st.basis },
+    });
+    await move(t.id, fw.id, tw.id, amount);
+    return {
+      id: t.id, object: 'payment_transfer', payment_id: p.id, amount, currency: p.currency,
+      from: { id: fromId, name: label(from) }, to: { id: toId, name: label(to) }, created_at: t.created_at,
+      transfer: await paymentTransferState(p),
+    };
   });
 }

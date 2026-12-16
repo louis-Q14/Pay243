@@ -200,6 +200,68 @@ test('services : un remboursement part du solde du service qui a encaissé', asy
   assert.equal(usdOf(b1, 'main'), usdOf(b0, 'main'), 'pas du compte principal');
 });
 
+test('services : transfert d’un paiement reçu — seule la part de la plateforme envoyée par le site marchand (ex. SombaTeka)', async () => {
+  await setup();
+  const shop = await owner('POST', '/units', { name: 'Place de marché' });
+  assert.equal(shop.status, 201, JSON.stringify(shop.body));
+  S.shop = shop.body.id;
+  const sk = (await owner('POST', '/keys', { mode: 'test', unit_id: S.shop })).body.secret_key;
+  const p = await api('POST', '/v1/payments', { token: sk, body: { amount: 4000, currency: 'USD', description: 'Commande 412118' } });
+  assert.equal(p.status, 201, JSON.stringify(p.body));
+  const paid = await pay(p.body.id);
+  assert.equal(paid.status, 200, JSON.stringify(paid.body));
+  const path = `/payments/${p.body.id}`;
+
+  // Avant la répartition : le net reçu (40 $ − 2,5 % de commission).
+  let d = (await owner('GET', path)).body;
+  assert.equal(d.transfer?.basis, 'net', `GET /v1/merchants/me/payments/:id renvoie transfer : ${JSON.stringify(d.transfer)}`);
+  assert.equal(d.transfer.available, 3900);
+
+  // Le site marchand envoie la répartition de la même transaction : 32 $ aux vendeurs, 8 $ à la plateforme.
+  const up = await api('POST', `/v1/payments/${p.body.id}`, { token: sk, body: { order_refs: ['412118-ORC-1', '412118-ORC-2'], breakdown: [
+    { ref: '412118-ORC-1', label: 'iPhone 16 Pro', amount: 2400, seller_amount: 2000, platform_amount: 400, seller: 'Boutique A' },
+    { ref: '412118-ORC-2', label: 'AirPods Pro', amount: 1600, seller_amount: 1200, platform_amount: 400, seller: 'Boutique B' },
+  ] } });
+  assert.equal(up.status, 200, JSON.stringify(up.body));
+  d = (await owner('GET', path)).body;
+  assert.deepEqual({ basis: d.transfer.basis, net: d.transfer.net, seller_total: d.transfer.seller_total, transferable: d.transfer.transferable, available: d.transfer.available },
+    { basis: 'breakdown', net: 3900, seller_total: 3200, transferable: 700, available: 700 }, 'transférable = net reçu − part des vendeurs');
+
+  const t = (body) => owner('POST', `${path}/transfers`, { pin: '7391', ...body });
+  const tooMuch = await t({ to: 'main', amount: 800 });
+  assert.equal(tooMuch.body.error?.code, 'amount_too_large', 'la part des vendeurs ne se transfère pas');
+  assert.equal(tooMuch.body.error?.details?.field, 'amount');
+  const badPin = await t({ to: 'main', amount: 100, pin: '0000' });
+  assert.ok(badPin.status >= 400 && badPin.status < 500);
+  assert.equal(badPin.body.error?.details?.field, 'pin', 'erreur sous le champ PIN');
+  const same = await t({ to: S.shop, amount: 100 });
+  assert.equal(same.body.error?.code, 'same_unit');
+  assert.equal(same.body.error?.details?.field, 'to');
+
+  const b0 = await units();
+  const first = await t({ to: 'main', amount: 500 });
+  assert.equal(first.status, 201, `POST /v1/merchants/me/payments/:id/transfers : ${JSON.stringify(first.body)}`);
+  assert.equal(first.body.to.name, 'Compte principal');
+  assert.equal(first.body.payment.transfer.available, 200);
+  const b1 = await units();
+  assert.equal(usdOf(b1, S.shop), usdOf(b0, S.shop) - 500);
+  assert.equal(usdOf(b1, 'main'), usdOf(b0, 'main') + 500, 'sans frais');
+  assert.ok(first.body.payment.operations.some((o) => o.type === 'internal_transfer' && o.amount === 500), 'le transfert est rattaché au paiement');
+
+  const rest = await t({ to: S.ventes });
+  assert.equal(rest.status, 201, JSON.stringify(rest.body));
+  assert.equal(rest.body.amount, 200, 'montant omis = tout le reste');
+  const again = await t({ to: 'main' });
+  assert.equal(again.status, 409);
+  assert.equal(again.body.error?.code, 'nothing_to_transfer', 'un même paiement ne se transfère pas deux fois');
+  assert.equal(usdOf(await units(), S.shop), usdOf(b0, S.shop) - 700, 'la part des vendeurs (32 $) reste sur le service');
+
+  // L'argent des vendeurs détenu par le service ne bloque pas le compte principal.
+  const fromMain = await owner('POST', '/units/transfers', { from: 'main', to: S.shop, amount: 1000, currency: 'USD', pin: '7391' });
+  assert.equal(fromMain.status, 201, `compte principal non bloqué par les ventes du service : ${JSON.stringify(fromMain.body)}`);
+  for (const row of await auditLedger()) assert.equal(Number(row.total), 0, `grand livre ${row.currency} déséquilibré`);
+});
+
 test('services : le titulaire ne peut pas fermer son compte tant qu’un service a un solde', async () => {
   await setup();
   const r = await api('POST', '/v1/me/close', { token: S.biz.token, body: { password: 'motdepasse7', confirm: 'FERMER' } });

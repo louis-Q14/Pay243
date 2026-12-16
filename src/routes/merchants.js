@@ -14,7 +14,7 @@ import { assertWithdrawal, purposeOf } from '../services/paymentSplit.js';
 import { listEvents } from '../services/webhooks.js';
 import { accessOf, assertMerchantEnabled, businessProfileOf, createMerchantAccount, issueKey } from '../services/merchants.js';
 import { appUrl, notifyUser } from '../services/notify.js';
-import { archiveUnit, createUnit, listUnits, optionalUnit, payeeWallet, renameUnit, transferBetweenUnits } from '../services/merchantUnits.js';
+import { archiveUnit, createUnit, listUnits, optionalUnit, payeeWallet, renameUnit, transferBetweenUnits, transferPaymentNet } from '../services/merchantUnits.js';
 import { feesOf } from '../services/merchantFees.js';
 import { HttpError, assertAmount, assertCurrency, now, percentFee } from '../util.js';
 
@@ -246,6 +246,23 @@ merchantAdminRouter.post('/merchants/me/payments/:id/refunds', requireActivated,
   }
   const refund = await refundPayment(p.id, m, req.body?.amount, reason, { ref: req.body?.ref, by: req.user.id });
   res.status(201).json({ refund, payment: await paymentDetail(m.id, p.id) });
+});
+
+/**
+ * Transfert d'un paiement reçu vers le compte principal ou un autre service, sans frais. Montant : la part de la
+ * plateforme envoyée par le site marchand dans la répartition (ex. SombaTeka), sinon le net reçu. Code PIN requis.
+ */
+merchantAdminRouter.post('/merchants/me/payments/:id/transfers', requireActivated, async (req, res) => {
+  const m = await enabledMerchantOf(req.user);
+  if (m.suspended_at) throw new HttpError(403, 'merchant_suspended', 'Votre espace marchand est suspendu : contactez le support.');
+  try {
+    await verifyPin(req.user, req.body?.pin);
+  } catch (e) {
+    if (e instanceof HttpError && !e.details) e.details = { field: 'pin' };
+    throw e;
+  }
+  const t = await transferPaymentNet(m, req.params.id, { to: req.body?.to, amount: req.body?.amount });
+  res.status(201).json({ ...t, payment: await paymentDetail(m.id, req.params.id) });
 });
 
 merchantAdminRouter.get('/merchants/me/outflows', async (req, res) => {

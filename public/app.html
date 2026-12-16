@@ -181,6 +181,26 @@
   .tx-dl code { font-size: 12.5px; background: var(--bg); padding: 2px 6px; border-radius: 6px; }
   .tx-dl .h-copy { padding: 0 2px; font-size: 13px; font-weight: 700; }
   .tx-help { display: block; text-align: center; font-size: 13.5px; margin: 12px 0 0; }
+  /* Détail d'une opération : fenêtre large et lisible */
+  .modal.wide { max-width: 660px; padding: 34px 40px 28px; }
+  .modal.wide .tx-head { padding: 6px 0 18px; margin-bottom: 18px; }
+  .modal.wide .tx-head .h-ic.big { width: 60px; height: 60px; }
+  .modal.wide .tx-head h3 { font-size: 26px; }
+  .modal.wide .tx-amt { font-size: 40px; }
+  .modal.wide .tx-dl { grid-template-columns: minmax(150px, auto) 1fr; gap: 13px 28px; font-size: 16px; margin-bottom: 20px; }
+  .modal.wide .tx-dl code { font-size: 14px; }
+  .modal.wide .tx-dl .h-copy, .modal.wide .tx-help { font-size: 14.5px; }
+  .modal.wide button.full { font-size: 16px; padding: 14px; }
+  .tx-split { border-top: 1px solid var(--line); padding-top: 18px; margin: 0 0 16px; }
+  .tx-split h4 { margin: 0 0 12px; font-size: 13px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .tx-split .tx-dl { margin-bottom: 10px; }
+  .tx-split .tx-note { margin: 0 0 14px; font-size: 13.5px; line-height: 1.5; }
+  @media (max-width: 560px) {
+    .modal.wide { padding: 12px 18px calc(20px + env(safe-area-inset-bottom)); }
+    .modal.wide .tx-amt { font-size: 32px; }
+    .modal.wide .tx-head h3 { font-size: 22px; }
+    .modal.wide .tx-dl { grid-template-columns: auto 1fr; gap: 11px 16px; font-size: 15px; }
+  }
   @media (max-width: 560px) { .h-ic { width: 34px; height: 34px; font-size: 14px; } #history .h-item { gap: 10px; } .tx-amt { font-size: 24px; } }
 
   /* ================= Mes cartes : style wallet ================= */
@@ -1061,14 +1081,17 @@ function openTxn(id) {
   $('#modal-body').innerHTML = `<div class="tx-head"><span class="h-ic big ${x.direction || ''} ${x.status}" aria-hidden="true">${TXN_ICON[x.type] || '•'}</span>
       <h3>${esc(txnTitle(x))}</h3><div class="tx-amt ${x.status === 'failed' ? 'void' : x.direction}">${esc(big)}</div></div>
     <dl class="tx-dl">${rows.join('')}</dl>
+    ${refundable(x) ? '<section class="tx-split" id="tx-split" aria-live="polite"><p class="muted">Chargement de la répartition…</p></section>' : ''}
     ${x.status === 'pending' ? '<button class="full" id="tx-refresh">Actualiser le statut</button>' : ''}
     ${refundable(x) ? '<button class="ghost full" id="tx-refund">Rembourser · voir les remboursements</button>' : ''}
     ${x.type === 'payment' && x.direction === 'debit' && x.status === 'succeeded' && x.payment_id && PROTECTION?.enabled !== false
       ? `<a class="link full tx-help" href="/litiges?new=${encodeURIComponent(x.payment_id)}&amp;txn=${encodeURIComponent(x.id)}">Signaler un problème avec cet achat (Protection des achats)</a>`
       : `<a class="link full tx-help" href="/messages?new=1&amp;txn=${encodeURIComponent(x.id)}">Un problème avec cette opération ? Contacter le support</a>`}
     <button class="link full" data-close>Fermer</button>`;
+  $('#modal-body').classList.add('wide'); // détail d'opération : fenêtre large, lisible
   $('#modal').classList.remove('hidden');
   $('[data-close]').onclick = closeModal;
+  if (refundable(x)) loadSplit(x);
   document.querySelectorAll('#modal-body .h-copy').forEach((b) => { b.onclick = async (e) => {
     try { await navigator.clipboard.writeText(e.target.dataset.copy); toast('Référence copiée'); } catch { toast('Copie impossible : sélectionnez la référence.', true); }
   }; });
@@ -1083,6 +1106,63 @@ function openTxn(id) {
     openTxn(x.id);
   });
 }
+// ---------------- Répartition d'un paiement reçu et transfert vers un autre compte de l'entreprise ----------------
+/**
+ * Section « Répartition et transfert » du détail : part des vendeurs et part de la plateforme envoyées par le site
+ * marchand (ex. SombaTeka) sur ce même paiement, déjà transféré, et bouton pour transférer le reste vers le compte
+ * principal ou un autre service. Sans répartition envoyée, le montant transférable est le net reçu.
+ */
+async function loadSplit(x) {
+  const box0 = $('#tx-split'); if (box0) box0.dataset.txn = x.id;
+  let p;
+  try { p = await api('GET', '/v1/merchants/me/payments/' + encodeURIComponent(x.payment_id)); } catch { $('#tx-split')?.remove(); return; }
+  try { if (!UNITS) await loadUnits(); } catch {}
+  const box = $('#tx-split');
+  if (!box || box.dataset.txn !== x.id) return; // fenêtre fermée ou autre opération ouverte entre-temps
+  const t = p.transfer, c = p.currency;
+  if (!t) { box.remove(); return; }
+  const accounts = UNITS ? [UNITS.main, ...UNITS.data] : [];
+  const fromName = accounts.find((a) => a.id === t.from)?.name || p.unit?.name || ACCOUNT_NAME;
+  const others = accounts.filter((a) => a.id !== t.from);
+  const rows = [];
+  const row = (k, v) => rows.push(`<dt>${k}</dt><dd>${v}</dd>`);
+  if (t.basis === 'breakdown') {
+    row('Net reçu', esc(fmt(t.net, c)));
+    row('Part des vendeurs', `−${esc(fmt(t.seller_total, c))}`);
+    row('Part de la plateforme', esc(fmt(t.transferable, c)));
+  } else row('Net reçu', esc(fmt(t.transferable, c)));
+  if (t.transferred) row('Déjà transféré', `−${esc(fmt(t.transferred, c))}`);
+  row('Reste à transférer', `<b>${esc(fmt(t.available, c))}</b>`);
+  const sales = (p.breakdown || []).length;
+  const note = t.basis === 'breakdown'
+    ? `Répartition envoyée par le site marchand sur ce paiement (${sales} vente${sales > 1 ? 's' : ''}), mise à jour quand une vente est libérée ou remboursée. La part des vendeurs reste sur « ${esc(fromName)} » pour les payer.`
+    : 'Le site marchand n’a pas envoyé de répartition pour ce paiement : le montant transférable est le net reçu.';
+  box.innerHTML = `<h4>Répartition et transfert</h4><dl class="tx-dl">${rows.join('')}</dl><p class="muted tx-note">${note}</p>
+    ${t.available > 0 && others.length ? `<button class="full" id="tx-move" type="button">Transférer ${esc(fmt(t.available, c))} vers un autre compte</button>` : ''}`;
+  const b = $('#tx-move'); if (b) b.onclick = () => openPaymentMove(x, p, fromName, others);
+}
+function openPaymentMove(x, p, fromName, others) {
+  const t = p.transfer, c = p.currency;
+  const ref = (p.order_refs || [])[0];
+  openModal(`<h3>Transférer ce paiement</h3>
+    <p class="muted">Depuis « ${esc(fromName)} »${ref ? ` · commande n° ${esc(ref)}` : ''}. Instantané et sans frais.</p>
+    <dl class="tx-dl"><dt>${t.basis === 'breakdown' ? 'Part de la plateforme' : 'Net reçu'}</dt><dd>${esc(fmt(t.transferable, c))}</dd>
+      ${t.transferred ? `<dt>Déjà transféré</dt><dd>−${esc(fmt(t.transferred, c))}</dd>` : ''}
+      <dt>Transférable</dt><dd><b>${esc(fmt(t.available, c))}</b></dd></dl>
+    <form><label for="pm-to">Vers</label><select id="pm-to" name="to">${others.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select>
+      <label for="pm-amount">Montant (${c === 'USD' ? '$' : 'FC'})</label><input id="pm-amount" name="amount" ${AMOUNT_ATTRS} required value="${esc((t.available / 100).toFixed(2).replace('.', ','))}">
+      ${pinInput}
+      ${t.basis === 'breakdown' && t.seller_total ? `<p class="muted rf-note">La part des vendeurs (${esc(fmt(t.seller_total, c))}) reste sur « ${esc(fromName)} » pour les payer.</p>` : ''}
+      <button class="full">Transférer</button></form>`, async (d) => {
+    const amount = toMinor(d.amount || '');
+    if (!(amount > 0)) { const e = new Error('Indiquez un montant valide.'); e.code = 'invalid_amount'; e.details = { field: 'amount' }; throw e; }
+    const r = await api('POST', '/v1/merchants/me/payments/' + encodeURIComponent(p.id) + '/transfers', { to: d.to, amount, pin: d.pin });
+    toast(`${fmt(r.amount, r.currency)} transférés vers ${r.to.name}`);
+    loadWallets(); loadHistory(); loadUnits().catch(() => {});
+    openTxn(x.id);
+  });
+}
+
 // ---------------- Remboursements (marchand) : un paiement reçu, remboursé en totalité, en partie ou article par article ----------------
 const refundable = (x) => x.type === 'payment' && x.direction === 'credit' && x.status === 'succeeded' && !!x.payment_id;
 const REFUND_STATUS = { succeeded: 'Remboursé', pending: 'En cours', failed: 'Échoué' };
@@ -1232,7 +1312,7 @@ function openModal(html, onSubmit) {
   if (f) f.setAttribute('autocomplete', 'off');
   if (f) f.onsubmit = (e) => { e.preventDefault(); busy(e.submitter, () => onSubmit(formData(f), f)); };
 }
-function closeModal() { $('#modal').classList.add('hidden'); }
+function closeModal() { $('#modal').classList.add('hidden'); $('#modal-body').classList.remove('wide'); }
 
 // ---------------- Informations obligatoires à compléter ----------------
 async function openComplete(missing) {

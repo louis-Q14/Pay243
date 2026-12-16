@@ -91,11 +91,11 @@ export function splitOf(p) {
 export async function revenueState(merchantId, currency, walletBalance) {
   const balance = walletBalance ?? Number((await q.get("SELECT balance FROM wallets WHERE owner_type='merchant' AND owner_id=? AND currency=?", merchantId, currency))?.balance || 0);
   const split = await q.all(`SELECT id, amount, fee, refunded_amount, status, breakdown FROM payments
-                              WHERE merchant_id=? AND currency=? AND breakdown IS NOT NULL AND breakdown <> '[]'
+                              WHERE merchant_id=? AND unit_id IS NULL AND currency=? AND breakdown IS NOT NULL AND breakdown <> '[]'
                                 AND status IN ('succeeded','partially_refunded','refunded')`, merchantId, currency);
   if (!split.length) return { currency, has_split: false, balance, seller_due: 0, available: balance };
   const kept = await q.get(`SELECT COALESCE(SUM(amount - fee - refunded_amount),0)::bigint AS net FROM payments
-                             WHERE merchant_id=? AND currency=? AND status IN ('succeeded','partially_refunded','refunded')`, merchantId, currency);
+                             WHERE merchant_id=? AND unit_id IS NULL AND currency=? AND status IN ('succeeded','partially_refunded','refunded')`, merchantId, currency);
   const withdrawn = await q.get(`SELECT COALESCE(SUM(amount + fee),0)::bigint AS total FROM transactions
                                   WHERE merchant_id=? AND currency=? AND type='payout' AND status <> 'failed'
                                     AND metadata LIKE '%"purpose":"platform_revenue"%'`, merchantId, currency);
