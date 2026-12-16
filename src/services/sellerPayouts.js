@@ -44,7 +44,8 @@ async function findSeller(raw) {
 
 /**
  * Verse la part du vendeur d'une vente (ligne ref de la répartition) sur son compte Pay243.
- * body : { ref, recipient? } ; recipient = email ou téléphone du compte, par défaut seller_email de la ligne.
+ * body : { ref, recipient? } ; le destinataire est toujours le compte Pay243 de seller_email (email envoyé par le site
+ * marchand pour cette vente). recipient, s'il est saisi, doit être cet email : sinon rien n'est versé.
  */
 export async function paySeller(m, owner, paymentId, body = {}) {
   const ref = String(body.ref || '');
@@ -52,7 +53,16 @@ export async function paySeller(m, owner, paymentId, body = {}) {
   if (!p0) throw new HttpError(404, 'payment_not_found', 'Paiement introuvable.');
   const line0 = (parseJson(p0.breakdown, null) || []).find((l) => l.ref === ref);
   if (!line0) throw fieldErr(404, 'line_not_found', 'Vente introuvable dans ce paiement.', 'ref');
-  const seller = await findSeller(body.recipient || line0.seller_email);
+  // Le vendeur est celui que le site marchand a déclaré pour cette vente (seller_email) : jamais un autre compte.
+  const expected = line0.seller_email ? String(line0.seller_email).toLowerCase() : null;
+  if (!expected) {
+    throw fieldErr(409, 'seller_email_missing', 'Le site marchand n’a pas encore envoyé l’email du vendeur de cette vente : le destinataire ne peut pas être vérifié, aucun versement n’est possible. Synchronisez Pay243 depuis le site marchand, puis réessayez.', 'recipient');
+  }
+  const typed = String(body.recipient ?? '').trim().toLowerCase();
+  if (typed && typed !== expected) {
+    throw fieldErr(400, 'recipient_mismatch', 'Cet email ne correspond pas au vendeur de cette vente : le versement n’a pas été effectué.', 'recipient');
+  }
+  const seller = await findSeller(expected);
   const unitName = p0.unit_id ? (await q.get('SELECT name FROM merchant_units WHERE id=?', p0.unit_id))?.name : null;
   const payer = unitName || m.name;
 
@@ -62,6 +72,10 @@ export async function paySeller(m, owner, paymentId, body = {}) {
     const lines = parseJson(p.breakdown, null) || [];
     const line = lines.find((l) => l.ref === ref);
     if (!line) throw fieldErr(404, 'line_not_found', 'Vente introuvable dans ce paiement.', 'ref');
+    // La répartition a pu changer entre-temps : le vendeur doit toujours être le même.
+    if (String(line.seller_email || '').toLowerCase() !== String(seller.email || '').toLowerCase()) {
+      throw fieldErr(409, 'recipient_mismatch', 'Le vendeur de cette vente a changé entre-temps : rouvrez le paiement et réessayez.', 'recipient');
+    }
     if (line.payout) throw fieldErr(409, 'seller_already_paid', `Le vendeur de la vente n° ${ref} a déjà été payé.`, 'ref');
     if (line.refunded) throw fieldErr(409, 'line_refunded', `La vente n° ${ref} a été remboursée : rien à verser au vendeur.`, 'ref');
     if (!line.released) throw fieldErr(409, 'line_not_released', `La vente n° ${ref} n’est pas encore libérée par le site marchand : l’argent reste en séquestre jusqu’à la libération.`, 'ref');

@@ -1170,11 +1170,12 @@ function openSellerPay(x, p, l, fromName) {
       <dt>Prix de la vente</dt><dd>${esc(fmt(l.amount, c))}</dd>
       <dt>Part de la plateforme</dt><dd>−${esc(fmt(l.platform_amount || 0, c))}</dd>
       <dt>À verser au vendeur</dt><dd><b>${esc(fmt(l.seller_amount, c))}</b></dd></dl>
-    <form><label for="sp-recipient">Compte Pay243 du vendeur (email ou téléphone)</label>
-      <input id="sp-recipient" name="recipient" required autocomplete="off" value="${esc(l.seller_email || '')}" placeholder="ex. vendeur@exemple.com">
-      ${l.seller_email ? '' : '<p class="muted rf-note">Le site marchand n’a pas envoyé l’email du vendeur : saisissez l’identifiant de son compte Pay243.</p>'}
+    ${l.seller_email ? `<form><label for="sp-recipient">Email du compte Pay243 du vendeur</label>
+      <input id="sp-recipient" name="recipient" type="email" required autocomplete="off" value="${esc(l.seller_email)}">
+      <p class="muted rf-note">Email envoyé par le site marchand pour cette vente. Le versement n’est fait que vers ce compte : un autre email est refusé.</p>
       ${pinInput}
-      <button class="full">Verser ${esc(fmt(l.seller_amount, c))}</button></form>`, async (d) => {
+      <button class="full">Verser ${esc(fmt(l.seller_amount, c))}</button></form>`
+    : '<p class="notice">Le site marchand n’a pas encore envoyé l’email du vendeur de cette vente : le destinataire ne peut pas être vérifié, aucun versement n’est possible. Synchronisez Pay243 depuis le site marchand, puis rouvrez ce paiement.</p>'}`, async (d) => {
     const r = await api('POST', '/v1/merchants/me/payments/' + encodeURIComponent(p.id) + '/seller-payouts', { ref: l.ref, recipient: d.recipient, pin: d.pin });
     toast(`${fmt(r.amount, r.currency)} versés à ${r.to.name}`);
     loadWallets(); loadHistory(); loadUnits().catch(() => {});

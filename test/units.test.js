@@ -286,7 +286,22 @@ test('services : payer le vendeur — sa part d’une vente libérée arrive sur
   const sellerUsd = async () => Number((await q.get("SELECT balance FROM wallets WHERE owner_type='user' AND owner_id=? AND currency='USD'", seller.user.id))?.balance || 0);
   const s0 = await sellerUsd();
   const shop0 = usdOf(await units(), S.shop);
-  const ok = await sp({ ref: 'V-B', recipient: sellerEmail });
+  // Un email saisi qui n'est pas celui du vendeur de la vente : rien n'est versé, même vers un compte Pay243 existant.
+  const mismatch = await sp({ ref: 'V-B', recipient: sellerEmail });
+  assert.equal(mismatch.body.error?.code, 'recipient_mismatch', 'email différent de celui du vendeur refusé');
+  assert.equal(mismatch.body.error?.details?.field, 'recipient');
+  assert.equal(await sellerUsd(), s0, 'aucun argent versé');
+  // Sans email du vendeur envoyé par le site marchand : aucun versement possible.
+  const noEmail = breakdown(true).map((l) => (l.ref === 'V-B' ? { ...l, seller_email: undefined } : l));
+  await api('POST', `/v1/payments/${p.body.id}`, { token: sk, body: { breakdown: noEmail } });
+  const missing = await sp({ ref: 'V-B', recipient: sellerEmail });
+  assert.equal(missing.body.error?.code, 'seller_email_missing');
+  assert.equal(missing.body.error?.details?.field, 'recipient');
+  assert.equal(await sellerUsd(), s0, 'toujours rien versé');
+  // Le site marchand envoie le bon email du vendeur : le versement passe.
+  const fixed = breakdown(true).map((l) => (l.ref === 'V-B' ? { ...l, seller_email: sellerEmail } : l));
+  assert.equal((await api('POST', `/v1/payments/${p.body.id}`, { token: sk, body: { breakdown: fixed } })).status, 200);
+  const ok = await sp({ ref: 'V-B', recipient: sellerEmail.toUpperCase() });
   assert.equal(ok.status, 201, `POST /v1/merchants/me/payments/:id/seller-payouts : ${JSON.stringify(ok.body)}`);
   assert.equal(ok.body.amount, 1200);
   assert.equal(ok.body.to.name, 'Jean Vendeur');
@@ -299,7 +314,7 @@ test('services : payer le vendeur — sa part d’une vente libérée arrive sur
 
   assert.equal((await sp({ ref: 'V-B', recipient: sellerEmail })).body.error?.code, 'seller_already_paid', 'jamais payé deux fois');
   // Le site marchand renvoie la répartition (vente non libérée de son côté) : le versement fait dans Pay243 reste.
-  const resend = await api('POST', `/v1/payments/${p.body.id}`, { token: sk, body: { breakdown: breakdown(false) } });
+  const resend = await api('POST', `/v1/payments/${p.body.id}`, { token: sk, body: { breakdown: fixed.map((l) => ({ ...l, released: false })) } });
   const kept = resend.body.breakdown.find((l) => l.ref === 'V-B');
   assert.equal(kept.released, true);
   assert.equal(kept.payout?.txn_id, ok.body.id);
