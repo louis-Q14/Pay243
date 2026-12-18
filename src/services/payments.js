@@ -30,20 +30,25 @@ export async function payeeName(p, merchant) {
 }
 
 /**
- * Commande couverte par chaque paiement, pour l'historique : n° de commande / de vente du marchand (order_refs)
- * et intitulé des articles (libellés de breakdown). Jamais les montants des vendeurs.
+ * Commande couverte par chaque paiement, pour l'historique et le détail d'opération (client et marchand) :
+ * référence du paiement chez le marchand, n° de commande / de vente (order_refs), intitulé des articles
+ * (libellés de breakdown) et détail envoyé par le site (details : objet, articles, HT, taxe…).
+ * Jamais les montants des vendeurs.
  */
 export async function orderInfoByPayment(paymentIds) {
   const ids = [...new Set(paymentIds.filter(Boolean))];
   const out = new Map();
   if (!ids.length) return out;
-  const rows = await q.all(`SELECT id, order_refs, breakdown FROM payments WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids);
+  const rows = await q.all(`SELECT id, reference, order_refs, breakdown, details FROM payments WHERE id IN (${ids.map(() => '?').join(',')})`, ...ids);
   for (const p of rows) {
     const lines = parseJson(p.breakdown, null) || [];
     const items = lines.filter((l) => l?.label).map((l) => ({ ref: l.ref || null, label: l.label }));
     const refs = parseJson(p.order_refs, []) || [];
     const orderRefs = [...new Set([...refs, ...lines.map((l) => l?.ref).filter(Boolean)])];
-    if (orderRefs.length || items.length) out.set(p.id, { order_refs: orderRefs, items });
+    const details = parseJson(p.details, null);
+    if (orderRefs.length || items.length || p.reference || details) {
+      out.set(p.id, { ...(p.reference ? { reference: p.reference } : {}), order_refs: orderRefs, items, ...(details ? { details } : {}) });
+    }
   }
   return out;
 }
@@ -66,6 +71,7 @@ export function serializePayment(p) {
     reference: p.reference,
     order_refs: parseJson(p.order_refs, []),
     breakdown: parseJson(p.breakdown, null),
+    details: parseJson(p.details, null), // détail de la commande montré au client et au marchand dans Pay243
     split: splitOf(p),
     status: p.status,
     fee: p.fee,
@@ -111,6 +117,77 @@ export function parseOrderRefs(raw) {
   return refs;
 }
 
+const badDetails = (msg) => new HttpError(400, 'invalid_details', `details : ${msg}`);
+const detailText = (v, max, field, required = false) => {
+  if (v == null || v === '') {
+    if (required) throw badDetails(`${field} est obligatoire.`);
+    return null;
+  }
+  if (typeof v !== 'string' && typeof v !== 'number') throw badDetails(`${field} doit être un texte.`);
+  const s = String(v).trim().slice(0, max);
+  if (!s && required) throw badDetails(`${field} est obligatoire.`);
+  return s || null;
+};
+const detailMinor = (v, field) => {
+  if (v == null || v === '') return null;
+  const n = Number(v);
+  if (!Number.isSafeInteger(n) || n < 0) throw badDetails(`${field} doit être un entier ≥ 0 en unités mineures.`);
+  return n;
+};
+
+/**
+ * Détail de la commande envoyé par le site marchand, montré au client et au marchand dans le détail de
+ * l'opération Pay243 (comme sur le reçu du site) : objet, articles, montant HT, taxe, autres informations.
+ * Montants en unités mineures ; quand HT et taxe sont envoyés ensemble, HT + taxe = montant du paiement.
+ * undefined : champ absent ; null : efface le détail.
+ */
+export function parseDetails(raw, amount) {
+  if (raw === undefined) return undefined;
+  if (raw === null) return null;
+  if (typeof raw !== 'object' || Array.isArray(raw)) throw badDetails('doit être un objet.');
+  const out = {};
+  const title = detailText(raw.title, 120, 'title');
+  if (title) out.title = title;
+  if (raw.items != null) {
+    if (!Array.isArray(raw.items) || raw.items.length > 50) throw badDetails('items doit être un tableau de 50 articles au plus.');
+    const items = raw.items.map((it, i) => {
+      if (typeof it !== 'object' || it === null || Array.isArray(it)) throw badDetails(`items[${i}] doit être un objet.`);
+      const item = { label: detailText(it.label, 120, `items[${i}].label`, true) };
+      if (it.quantity != null && it.quantity !== '') {
+        const qty = Number(it.quantity);
+        if (!Number.isSafeInteger(qty) || qty < 1) throw badDetails(`items[${i}].quantity doit être un entier ≥ 1.`);
+        item.quantity = qty;
+      }
+      const a = detailMinor(it.amount, `items[${i}].amount`);
+      if (a != null) item.amount = a;
+      const info = detailText(it.info, 120, `items[${i}].info`);
+      if (info) item.info = info;
+      return item;
+    });
+    if (items.length) out.items = items;
+  }
+  const subtotal = detailMinor(raw.subtotal, 'subtotal');
+  const tax = detailMinor(raw.tax, 'tax');
+  if (subtotal != null && subtotal > amount) throw badDetails('subtotal dépasse le montant du paiement.');
+  if (tax != null && tax > amount) throw badDetails('tax dépasse le montant du paiement.');
+  if (subtotal != null && tax != null && subtotal + tax !== Number(amount)) {
+    throw badDetails(`subtotal + tax (${subtotal + tax}) doit être égal au montant du paiement (${amount}).`);
+  }
+  if (subtotal != null) out.subtotal = subtotal;
+  if (tax != null) out.tax = tax;
+  const taxLabel = detailText(raw.tax_label, 40, 'tax_label');
+  if (taxLabel && tax != null) out.tax_label = taxLabel;
+  if (raw.fields != null) {
+    if (!Array.isArray(raw.fields) || raw.fields.length > 10) throw badDetails('fields doit être un tableau de 10 informations au plus.');
+    const fields = raw.fields.map((f, i) => {
+      if (typeof f !== 'object' || f === null || Array.isArray(f)) throw badDetails(`fields[${i}] doit être un objet { label, value }.`);
+      return { label: detailText(f.label, 40, `fields[${i}].label`, true), value: detailText(f.value, 120, `fields[${i}].value`, true) };
+    });
+    if (fields.length) out.fields = fields;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 function assertMetadata(metadata) {
   if (typeof metadata !== 'object' || metadata === null || Array.isArray(metadata) || Object.keys(metadata).length > 20) {
     throw new HttpError(400, 'invalid_metadata', 'metadata doit être un objet de 20 clés maximum.');
@@ -144,7 +221,9 @@ export async function updatePaymentInfo(p, body = {}) {
     fields.metadata = JSON.stringify(assertMetadata(merged));
   }
   if (body.description !== undefined) fields.description = String(body.description || '').slice(0, 200) || null;
-  if (!Object.keys(fields).length) throw new HttpError(400, 'nothing_to_update', 'Indiquez order_refs, breakdown, metadata ou description.');
+  const details = parseDetails(body.details, p.amount);
+  if (details !== undefined) fields.details = details ? JSON.stringify(details) : null;
+  if (!Object.keys(fields).length) throw new HttpError(400, 'nothing_to_update', 'Indiquez order_refs, breakdown, details, metadata ou description.');
   await setPayment(p.id, fields);
   return getPayment(p.id);
 }
@@ -156,19 +235,21 @@ export async function createPayment(merchant, livemode, body, unit = null) {
   const metadata = assertMetadata(body.metadata ?? {});
   const orderRefs = parseOrderRefs(body.order_refs);
   const lines = parseBreakdown(body.breakdown, amount);
+  const details = parseDetails(body.details, amount);
   // La répartition vendeurs (place de marché) se suit sur le compte principal uniquement.
   if (unit && lines?.length) throw new HttpError(400, 'unit_split_unsupported', 'La répartition entre vendeurs (breakdown) n’est possible que sur le compte principal, pas sur un service.');
   const minutes = Math.min(Math.max(Number(body.expires_in_minutes) || config.paymentExpiryMinutes, 5), 7 * 24 * 60);
   const id = newId('pay');
   const ts = now();
   await q.run(
-    `INSERT INTO payments (id, merchant_id, unit_id, livemode, amount, currency, description, reference, order_refs, breakdown, status, return_url, cancel_url, metadata, expires_at, created_at, updated_at)
-     VALUES (?,?,?,?,?,?,?,?,?,?,'requires_payment',?,?,?,?,?,?)`,
+    `INSERT INTO payments (id, merchant_id, unit_id, livemode, amount, currency, description, reference, order_refs, breakdown, details, status, return_url, cancel_url, metadata, expires_at, created_at, updated_at)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,'requires_payment',?,?,?,?,?,?)`,
     id, merchant.id, unit?.id || null, livemode ? 1 : 0, amount, currency,
     String(body.description || '').slice(0, 200) || null,
     body.reference ? String(body.reference).slice(0, 100) : null,
     orderRefs?.length ? JSON.stringify(orderRefs) : null,
     lines?.length ? JSON.stringify(lines) : null,
+    details ? JSON.stringify(details) : null,
     validUrl(body.return_url, 'return_url'), validUrl(body.cancel_url, 'cancel_url'),
     JSON.stringify(metadata), new Date(Date.now() + minutes * 60e3).toISOString(), ts, ts,
   );

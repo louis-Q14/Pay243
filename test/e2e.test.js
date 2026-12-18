@@ -1964,6 +1964,40 @@ test('back-office : transactions complètes et commissions Pay243 (somme exacte)
   assert.equal((await api('GET', '/v1/admin/commissions', { token: state.alice })).status, 401);
 });
 
+test('marchand : le détail de la commande (objet, articles, HT, TVA, référence) est montré au client et au marchand', async () => {
+  const details = {
+    title: 'Commande d’impression',
+    items: [{ label: 'Rapport.pdf — A4 couleur', quantity: 2, amount: 50, info: '12 pages, recto-verso' }],
+    subtotal: 100, tax: 16, tax_label: 'TVA 16 %',
+    fields: [{ label: 'Livraison', value: 'Retrait sur place' }],
+  };
+  // HT + TVA doit égaler le montant ; un article sans libellé est refusé
+  assert.equal((await api('POST', '/v1/payments', { token: state.sk, body: { amount: 120, currency: 'USD', details } })).body.error.code, 'invalid_details');
+  assert.equal((await api('POST', '/v1/payments', { token: state.sk, body: { amount: 116, currency: 'USD', details: { items: [{ quantity: 1 }] } } })).body.error.code, 'invalid_details');
+
+  const pay = await api('POST', '/v1/payments', { token: state.sk, body: { amount: 116, currency: 'USD', description: 'Impression 1 document(s)', reference: 'PAY-TEST-DETAIL', order_refs: ['IMP-TEST-1'], details } });
+  assert.equal(pay.status, 201, JSON.stringify(pay.body));
+  assert.deepEqual(pay.body.details, details);
+  const paid = await api('POST', `/v1/checkout/${pay.body.id}/pay`, { token: state.bob, body: { method: 'wallet', pin: '9137' } });
+  assert.equal(paid.body.status, 'succeeded', JSON.stringify(paid.body));
+
+  for (const token of [state.bob, state.alice]) { // client (débit) et marchand (crédit)
+    const list = await api('GET', '/v1/transactions?limit=10', { token });
+    const t = list.body.data.find((x) => x.payment_id === pay.body.id && x.type === 'payment');
+    assert.ok(t, 'opération du paiement dans l’historique');
+    assert.equal(t.order.reference, 'PAY-TEST-DETAIL');
+    assert.deepEqual(t.order.order_refs, ['IMP-TEST-1']);
+    assert.deepEqual(t.order.details, details);
+    assert.deepEqual((await api('GET', `/v1/transactions/${t.id}`, { token })).body.order.details, details);
+  }
+
+  // Complété ou effacé après coup par le site marchand
+  const upd = await api('POST', `/v1/payments/${pay.body.id}`, { token: state.sk, body: { details: { title: 'Commande d’impression', subtotal: 100, tax: 16 } } });
+  assert.equal(upd.status, 200, JSON.stringify(upd.body));
+  assert.equal(upd.body.details.items, undefined);
+  assert.equal((await api('POST', `/v1/payments/${pay.body.id}`, { token: state.sk, body: { details: null } })).body.details, null);
+});
+
 test('grand livre équilibré (partie double)', async () => {
   await sleep(100);
   for (const row of await auditLedger()) assert.equal(row.total, 0, `devise ${row.currency} déséquilibrée`);

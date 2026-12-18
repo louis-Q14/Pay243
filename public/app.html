@@ -1056,10 +1056,17 @@ function openTxn(id) {
     if (x.description && x.description !== 'Transfert Pay243') row('Motif', esc(x.description));
   } else {
     if (x.counterparty) row(x.type === 'payment' ? 'Marchand' : 'Contrepartie', esc(x.counterparty));
+    const o = x.order, d = o?.details;
+    if (d?.title) row('Objet', esc(d.title));
     if (x.description) row('Description', esc(x.description));
-    const o = x.order;
+    if (o?.reference) row('Réf. du marchand', `<code>${esc(o.reference)}</code> <button type="button" class="link h-copy" data-copy="${esc(o.reference)}">Copier</button>`);
     if (o?.order_refs?.length) row(o.order_refs.length > 1 ? 'N° de commandes' : 'N° de commande', o.order_refs.map((r) => `<code>${esc(r)}</code> <button type="button" class="link h-copy" data-copy="${esc(r)}">Copier</button>`).join('<br>'));
-    if (o?.items?.length) row(o.items.length > 1 ? 'Articles' : 'Article', o.items.map((i) => esc(i.label) + (i.ref && o.items.length > 1 ? ` <span class="muted">· ${esc(i.ref)}</span>` : '')).join('<br>'));
+    // Articles : le détail envoyé par le site (quantité, montant, précisions), sinon les libellés de la répartition.
+    if (d?.items?.length) row(d.items.length > 1 ? 'Articles' : 'Article', d.items.map((i) => `${i.quantity ? `${i.quantity} × ` : ''}${esc(i.label)}${i.amount != null ? ` · ${esc(fmt(i.amount, x.currency))}` : ''}${i.info ? `<br><span class="muted">${esc(i.info)}</span>` : ''}`).join('<br>'));
+    else if (o?.items?.length) row(o.items.length > 1 ? 'Articles' : 'Article', o.items.map((i) => esc(i.label) + (i.ref && o.items.length > 1 ? ` <span class="muted">· ${esc(i.ref)}</span>` : '')).join('<br>'));
+    for (const f of d?.fields || []) row(esc(f.label), esc(f.value));
+    if (d?.subtotal != null) row('Montant HT', esc(fmt(d.subtotal, x.currency)));
+    if (d?.tax != null) row(esc(d.tax_label || 'Taxe'), esc(fmt(d.tax, x.currency)));
   }
   if (x.type === 'conversion') {
     row('Converti', esc(fmt(x.amount, x.currency)));

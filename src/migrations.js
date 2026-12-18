@@ -752,4 +752,11 @@ UPDATE transactions t SET description = t.description || ' — acheté par : ' |
     AND t.description LIKE 'Paiement vendeur%' AND t.description NOT LIKE '%acheté par%' AND u.full_name IS NOT NULL;
 `,
   },
+  {
+    version: 27,
+    name: 'détail de la commande envoyé par le site marchand (objet, articles, HT, taxe), montré au client et au marchand',
+    sql: `
+ALTER TABLE payments ADD COLUMN details TEXT;
+`,
+  },
 ];
